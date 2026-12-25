@@ -121,7 +121,8 @@
   <form method="dialog" onsubmit="createProject(event)">
     <h3>New project</h3>
     <label>Name</label><input name="name" required placeholder="quant-research">
-    <label>Git repository path</label><input name="repo" required placeholder="/Users/me/code/strategy">
+    <label>What it is</label><textarea name="description" style="min-height:44px" placeholder="A momentum trading strategy for US equities, from research to paper trading"></textarea>
+    <label>Git repository path</label><input name="repo" required placeholder="/path/to/repo">
     <label>Project files: purpose and design (paths relative to the repo, one per line)</label>
     <textarea name="contextFiles" placeholder="docs/vision.md&#10;docs/architecture.md"></textarea>
     <label>Default model</label><select name="defaultModel" class="models"></select>
@@ -142,7 +143,7 @@
       <div style="flex:.5"><label>Run every (minutes, 0 = by hand)</label><input name="intervalMinutes" type="number" min="0" value="60"></div>
       <div><label>Model</label><select name="model" class="models"></select></div>
     </div>
-    <label>What to do each run (empty: follow the role file)</label><textarea name="task"></textarea>
+    <label>Standing instructions (empty: follow the role file and the project's tasks)</label><textarea name="task"></textarea>
     <label>Inputs to read (one per line)</label><textarea name="inputs" style="min-height:44px"></textarea>
     <label>Also run after new output from (agent names or roles, comma separated)</label><input name="triggerAfter" placeholder="for example: quant-dev">
     <label>Workspace</label>
@@ -158,6 +159,7 @@
     <h3>Project settings</h3>
     <input type="hidden" name="id">
     <div class="muted" id="settingsRepo" style="font-size:12px"></div>
+    <label>What it is</label><textarea name="description" style="min-height:44px"></textarea>
     <label>Project files: purpose and design (paths relative to the repo, one per line)</label>
     <textarea name="contextFiles"></textarea>
     <label>Base branch (new worktrees start here)</label><input name="baseBranch">
@@ -167,24 +169,24 @@
 </dialog>
 <dialog id="teamDialog">
   <form method="dialog" onsubmit="launchTeam(event)">
-    <h3>Launch a team</h3>
+    <h3>New team</h3>
     <input type="hidden" name="projectId">
-    <div class="muted" style="font-size:12px">Leads and reviewers plan the board; the others take its items one at a time, each in its own worktree and session.</div>
+    <div class="muted" style="font-size:12px">A team is a group of agents with a shared mission. Leads and reviewers plan the project's tasks; the others take them one at a time, each in its own worktree and session.</div>
     <label>Team name</label><input name="name" required placeholder="research">
     <label>Mission</label><textarea name="mission" style="min-height:44px" placeholder="What this team is for"></textarea>
     <label>Agents: role, how many, run every (minutes), one role per line</label><textarea name="members" style="min-height:60px">lead 1 60
 developer 3 30</textarea>
     <label>Model</label><select name="model" class="models"></select>
-    <label>Work to start with: one item per line ("title :: detail")</label><textarea name="items" style="min-height:90px"></textarea>
-    <div class="actions"><button type="submit" class="primary">Launch</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+    <label>Tasks to start with, one per line ("title :: detail")</label><textarea name="items" style="min-height:90px"></textarea>
+    <div class="actions"><button type="submit" class="primary">Create team</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="workDialog">
   <form method="dialog" onsubmit="addWork(event)">
-    <h3>Add work</h3>
+    <h3>Add tasks</h3>
     <input type="hidden" name="projectId">
-    <label>Items: one per line ("title :: detail")</label><textarea name="items" required style="min-height:120px" placeholder="Signal library :: one module per signal"></textarea>
+    <label>Tasks, one per line ("title :: detail")</label><textarea name="items" required style="min-height:120px" placeholder="Signal library :: one module per signal"></textarea>
     <label>For</label><select name="teamId"></select>
     <div class="actions"><button type="submit" class="primary">Add</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
   </form>
@@ -311,13 +313,14 @@ function fleetHtml() {
         <h2>${esc(p.name)}</h2>
         <span class="meta">${esc(p.repo)} · base ${esc(p.baseBranch)} · ${p.agents.length} agents${p.contextFiles.length ? " · " + p.contextFiles.map(esc).join(", ") : ""}</span>
         <span class="spacer"></span>
-        <button onclick="openBoard('${p.id}')">Board</button>
-        <button onclick="openWorkDialog('${p.id}')">Add work</button>
-        <button class="primary" onclick="openTeamDialog('${p.id}')">Launch team</button>
+        <button onclick="openBoard('${p.id}')">Tasks</button>
+        <button onclick="openWorkDialog('${p.id}')">Add tasks</button>
+        <button class="primary" onclick="openTeamDialog('${p.id}')">New team</button>
         <button onclick="openSettingsDialog('${p.id}')">Settings</button>
         <button class="danger" onclick="deleteProject('${p.id}', '${esc(p.name)}')">Delete</button>
       </div>
-      <div class="progress-line">${bar(b, total)}<span class="muted">${b.done} of ${total} items done · ${b.doing} in progress · <span style="${b.blocked ? "color:var(--bad)" : ""}">${b.blocked} blocked</span> · ${b.todo} to do</span></div>
+      <div class="muted" style="font-size:13px;margin:-4px 0 6px">${p.description ? esc(p.description) : "No description yet: open Settings to say what this project is."}</div>
+      <div class="progress-line">${bar(b, total)}<span class="muted">${b.done} of ${total} tasks done · ${b.doing} in progress · <span style="${b.blocked ? "color:var(--bad)" : ""}">${b.blocked} blocked</span> · ${b.todo} to do</span></div>
       ${p.teams.map((t) => {
         const members = p.agents.filter((a) => a.teamId === t.id)
         const paused = members.length > 0 && members.every((a) => !a.enabled)
@@ -618,6 +621,7 @@ function openSettingsDialog(projectId) {
   const d = $("#settingsDialog"), f = d.querySelector("form")
   f.id.value = p.id
   f.contextFiles.value = p.contextFiles.join("\n")
+  f.description.value = p.description || ""
   f.baseBranch.value = p.baseBranch
   f.defaultModel.innerHTML = modelOptions(p.defaultModel)
   $("#settingsRepo").textContent = `${p.name} · ${p.repo}`
@@ -658,7 +662,7 @@ async function launchTeam(e) {
   })
   try {
     const r = await api("POST", `/api/projects/${data.projectId}/teams`, { name: data.name, mission: data.mission, members, items: data.items })
-    e.target.closest("dialog").close(); e.target.reset(); toast(`Launched ${r.team.name}: ${r.agents.length} agents, ${r.items.length} items`); refresh()
+    e.target.closest("dialog").close(); e.target.reset(); toast(`Created team ${r.team.name}: ${r.agents.length} agents, ${r.items.length} tasks`); refresh()
   } catch (err) { toast(err.message) }
 }
 function openWorkDialog(projectId) {
@@ -672,7 +676,7 @@ async function addWork(e) {
   const data = formData(e.target)
   try {
     const added = await api("POST", `/api/projects/${data.projectId}/items`, data)
-    e.target.closest("dialog").close(); e.target.reset(); toast(`Added ${added.length} item${added.length === 1 ? "" : "s"}`); refresh()
+    e.target.closest("dialog").close(); e.target.reset(); toast(`Added ${added.length} task${added.length === 1 ? "" : "s"}`); refresh()
     if ($("#boardDialog").open) openBoard(data.projectId)
   } catch (err) { toast(err.message) }
 }
@@ -692,7 +696,7 @@ async function openBoard(projectId) {
     <div class="item-actions">${i.status === "done" ? act(i, "Reopen", "todo") : act(i, "Done", "done")}${i.status === "doing" || i.status === "blocked" ? act(i, "Back to do", "todo") : ""}${i.status === "todo" ? `<button class="danger" onclick="deleteItem('${projectId}', '${i.id}')">Delete</button>` : ""}</div>
   </div>`
   const what = (e) => (e.note === "added" ? "added" : { done: "finished", blocked: "flagged a blocker on", doing: "started", todo: "moved back" }[e.status])
-  $("#boardBody").innerHTML = `<h3>${esc(p.name)} board</h3>
+  $("#boardBody").innerHTML = `<h3>${esc(p.name)} tasks</h3>
     <div class="board">${["doing", "blocked", "todo", "done"].map((s) => `<div class="board-col"><div class="group-title">${labels[s]} · ${board.items.filter((i) => i.status === s).length}</div>${board.items.filter((i) => i.status === s).map(itemHtml).join("")}</div>`).join("")}</div>
     <div class="group-title">Activity</div>
     ${board.events.slice(0, 15).map((e) => `<div style="font-size:12px"><span class="muted">${ago(e.at)}</span> ${esc(e.agent || "someone")} ${what(e)} ${esc(e.title)}${e.note && e.note !== "added" ? " — " + esc(e.note) : ""}</div>`).join("") || `<div class="muted">Nothing yet.</div>`}`
