@@ -115,10 +115,21 @@ const WORDMARK_PATHS: [&str; 8] = [
 ];
 
 #[cfg(not(target_arch = "wasm32"))]
-fn wordmark_paths() -> &'static [Path; 8] {
-    static PARSED: OnceLock<[Path; 8]> = OnceLock::new();
-    PARSED.get_or_init(|| std::array::from_fn(|i| Path::from_svg(WORDMARK_PATHS[i])))
+fn wordmark_paths() -> &'static [Path] {
+    static PARSED: OnceLock<Vec<Path>> = OnceLock::new();
+    let source: &[&str] = if crate::egg::LOOP_WORDMARK { &LOOP_WORDMARK_PATHS } else { &WORDMARK_PATHS };
+    PARSED.get_or_init(|| source.iter().map(|d| Path::from_svg(d)).collect())
 }
+
+/// The "loop" outline for white-label builds (`OPENCODE_RUNE_WORDMARK=loop`), vertex-for-vertex
+/// with `surfaces/egg.rs` `LOOP_WORDMARK_RECTS`: OpenCode's "o" and "p" outlines moved, and an "l".
+#[cfg(not(target_arch = "wasm32"))]
+const LOOP_WORDMARK_PATHS: [&str; 4] = [
+    "M75 36H69V0H75V36Z",
+    "M99 12H87V30H99V12ZM105 36H81V6H105V36Z",
+    "M129 12H117V30H129V12ZM135 36H111V6H135V36Z",
+    "M147 30H159V12H147V30ZM165 36H147V42H141V6H165V36Z",
+];
 
 /// Stroke-draw progress sub-phase while [`State::Hydrating`] is active.
 #[cfg(not(target_arch = "wasm32"))]

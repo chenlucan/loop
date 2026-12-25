@@ -11,7 +11,7 @@ use super::super::machine::{self, Error, Event, Field, Method};
 use super::{CONNECT_SCREEN, Mode, ScreenEvent, dispatch_form, dispatch_screen, submit_form};
 use crate::App;
 use crate::palette::{Pal, kit};
-use crate::surfaces::egg::{WORDMARK_RECTS, wordmark_rect};
+use crate::surfaces::egg::{LOOP_WORDMARK, wordmark_rect, wordmark_rects};
 
 fn error_words(e: &Error) -> String {
     match e {
@@ -39,8 +39,8 @@ fn brand_wordmark(p: &Pal) -> El {
     let h = 42.0 * k;
     let stem: Color = p.text.alpha(if p.dark { 0.28 } else { 0.22 });
     let weak: Color = p.text.alpha(if p.dark { 0.12 } else { 0.08 });
-    let mut logo = el().key("server-connect-brand").role("img").label("OpenCode").size(w, h).dir(Direction::Ltr);
-    for &packed in &WORDMARK_RECTS {
+    let mut logo = el().key("server-connect-brand").role("img").label(if LOOP_WORDMARK { "Loop" } else { "OpenCode" }).size(w, h).dir(Direction::Ltr);
+    for &packed in wordmark_rects() {
         let (x, y, rw, rh, counter) = wordmark_rect(packed);
         logo = logo.child(el().absolute(x * k, y * k).size(rw * k, rh * k).fill(if counter { weak } else { stem }));
     }

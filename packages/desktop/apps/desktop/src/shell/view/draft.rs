@@ -213,7 +213,11 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         .key("draft-content")
         .w_full()
         .max_w(880.0)
-        .child(crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark))
+        .child(if crate::egg::LOOP_WORDMARK {
+            crate::egg::flat::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark)
+        } else {
+            crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark)
+        })
         .children((!draft_pills.is_empty()).then(|| {
             row().key("activity-lane").w_full().mt(16.0).mb(-24.0).gap(6.0).center_y().children(draft_pills)
         }))

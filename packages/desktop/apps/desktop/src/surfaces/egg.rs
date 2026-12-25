@@ -29,6 +29,42 @@ pub(crate) static WORDMARK_RECTS: [[u8; 4]; 40] = [
     wordmark_entry(210, 6, 24, 6, false), wordmark_entry(210, 12, 6, 24, false), wordmark_entry(228, 12, 6, 12, false), wordmark_entry(216, 18, 12, 6, false), wordmark_entry(216, 30, 18, 6, false), wordmark_entry(216, 24, 18, 6, true),
 ];
 
+/// Whether this build draws the Loop wordmark instead of OpenCode's (`OPENCODE_RUNE_WORDMARK=loop`
+/// at build time, for a white-label build).
+pub(crate) const LOOP_WORDMARK: bool = match option_env!("OPENCODE_RUNE_WORDMARK") {
+    Some(v) => bytes_eq(v.as_bytes(), b"loop"),
+    None => false,
+};
+
+/// `str` equality for constants (`PartialEq` isn't usable in `const` yet).
+const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The "loop" wordmark in OpenCode's letter style (its "o" and "p", and an "l" stem), centered in
+/// the same `234×42` box on the same 3-unit pitch, so it lands where OpenCode's does.
+pub(crate) static LOOP_WORDMARK_RECTS: [[u8; 4]; 16] = [
+    wordmark_entry(69, 0, 6, 36, false),
+    wordmark_entry(81, 6, 24, 6, false), wordmark_entry(81, 12, 6, 24, false), wordmark_entry(99, 12, 6, 24, false), wordmark_entry(87, 30, 12, 6, false), wordmark_entry(87, 18, 12, 12, true),
+    wordmark_entry(111, 6, 24, 6, false), wordmark_entry(111, 12, 6, 24, false), wordmark_entry(129, 12, 6, 24, false), wordmark_entry(117, 30, 12, 6, false), wordmark_entry(117, 18, 12, 12, true),
+    wordmark_entry(141, 6, 24, 6, false), wordmark_entry(141, 12, 6, 30, false), wordmark_entry(159, 12, 6, 24, false), wordmark_entry(147, 30, 12, 6, false), wordmark_entry(147, 18, 12, 12, true),
+];
+
+/// This build's wordmark blocks.
+pub(crate) fn wordmark_rects() -> &'static [[u8; 4]] {
+    if LOOP_WORDMARK { &LOOP_WORDMARK_RECTS } else { &WORDMARK_RECTS }
+}
+
 /// Unpacks one [`WORDMARK_RECTS`] entry into `(x, y, w, h, counter)` in `234×42` units.
 #[inline]
 pub(crate) fn wordmark_rect([x, y, w, h]: [u8; 4]) -> (f32, f32, f32, f32, bool) {
@@ -125,54 +161,58 @@ mod web {
         }
     }
 
-    pub mod view {
-        use opencode_ui::palette::Pal;
-        use rune::{El, el, row};
+    pub use super::flat as view;
+}
 
-        use super::super::{WORDMARK_RECTS, wordmark_rect};
-        use crate::App;
+/// The new-session wordmark without the interactive Easter egg: the browser build's, and every
+/// white-label build's (`OPENCODE_RUNE_WORDMARK`), whose letters the egg's game doesn't know.
+pub mod flat {
+    use opencode_ui::palette::Pal;
+    use rune::{El, el, row};
 
-        /// The flat new-session OpenCode wordmark (`new-session/view.tsx:105-113`,
-        /// `features/egg/src/view.rs`), without the interactive Easter egg.
-        pub fn wordmark(_s: &App, p: &Pal, width: f32, top: Option<f32>, _dark: bool) -> El {
-            let width = f64::from(if width > 0.0 { width } else { 1280.0 });
-            let span = 0.8 * (width - 48.0).min(720.0);
-            let content = (width - 48.0).min(880.0);
-            let bx = 24.0 + (width - 48.0 - content) / 2.0 + (content - span) / 2.0;
-            let by = f64::from(top.unwrap_or(0.0));
-            let bw = span;
-            let bh = span * 42.0 / 234.0;
-            let pitch = (bw / 78.0).round().max(3.0);
-            let sx = (bx + (bw - pitch * 78.0) / 2.0).round();
-            let sy = (by + (bh - pitch * 14.0) / 2.0).round();
-            let k = (pitch / 3.0) as f32;
-            let at = [(sx - bx) as f32, (sy - by) as f32];
-            let (stem, weak) = letter_colors(p);
-            let (stem, weak) = (stem.alpha(stem.a * 0.16), weak.alpha(weak.a * 0.16));
-            let still = logo_at(k, stem, weak).key("wordmark").absolute(at[0], at[1]);
-            let boxed =
-                el().key("wordmark-box").w(bw as f32).h(bh as f32).instant_changes().child(still);
-            row().key("wordmark-row").w_full().justify_center().child(boxed)
+    use super::{wordmark_rect, wordmark_rects};
+    use crate::App;
+
+    /// The flat new-session wordmark (OpenCode's, or a white-label build's) (`new-session/view.tsx:105-113`,
+    /// `features/egg/src/view.rs`), without the interactive Easter egg.
+    pub fn wordmark(_s: &App, p: &Pal, width: f32, top: Option<f32>, _dark: bool) -> El {
+        let width = f64::from(if width > 0.0 { width } else { 1280.0 });
+        let span = 0.8 * (width - 48.0).min(720.0);
+        let content = (width - 48.0).min(880.0);
+        let bx = 24.0 + (width - 48.0 - content) / 2.0 + (content - span) / 2.0;
+        let by = f64::from(top.unwrap_or(0.0));
+        let bw = span;
+        let bh = span * 42.0 / 234.0;
+        let pitch = (bw / 78.0).round().max(3.0);
+        let sx = (bx + (bw - pitch * 78.0) / 2.0).round();
+        let sy = (by + (bh - pitch * 14.0) / 2.0).round();
+        let k = (pitch / 3.0) as f32;
+        let at = [(sx - bx) as f32, (sy - by) as f32];
+        let (stem, weak) = letter_colors(p);
+        let (stem, weak) = (stem.alpha(stem.a * 0.16), weak.alpha(weak.a * 0.16));
+        let still = logo_at(k, stem, weak).key("wordmark").absolute(at[0], at[1]);
+        let boxed =
+            el().key("wordmark-box").w(bw as f32).h(bh as f32).instant_changes().child(still);
+        row().key("wordmark-row").w_full().justify_center().child(boxed)
+    }
+
+    fn logo_at(k: f32, stem: rune::Color, weak: rune::Color) -> El {
+        let mut logo = el().size(78.0 * 3.0 * k, 14.0 * 3.0 * k).dir(rune::Direction::Ltr);
+        for &packed in wordmark_rects() {
+            let (x, y, w, h, counter) = wordmark_rect(packed);
+            logo = logo.child(
+                el().absolute(x * k, y * k).size(w * k, h * k).fill(if counter { weak } else { stem }),
+            );
         }
+        logo
+    }
 
-        fn logo_at(k: f32, stem: rune::Color, weak: rune::Color) -> El {
-            let mut logo = el().size(78.0 * 3.0 * k, 14.0 * 3.0 * k).dir(rune::Direction::Ltr);
-            for &packed in &WORDMARK_RECTS {
-                let (x, y, w, h, counter) = wordmark_rect(packed);
-                logo = logo.child(
-                    el().absolute(x * k, y * k).size(w * k, h * k).fill(if counter { weak } else { stem }),
-                );
-            }
-            logo
-        }
-
-        fn letter_colors(p: &Pal) -> (rune::Color, rune::Color) {
-            let hex = |h: &str| rune::color::hex(h).unwrap_or(rune::Color::BLACK);
-            match (p.theme, p.dark) {
-                (0, true) => (hex("#7e7e7e"), hex("#343434")),
-                (0, false) => (hex("#8f8f8f"), hex("#8f8f8f").alpha(0.3)),
-                (_, _) => (p.standard.icon, p.standard.icon.alpha(0.3)),
-            }
+    fn letter_colors(p: &Pal) -> (rune::Color, rune::Color) {
+        let hex = |h: &str| rune::color::hex(h).unwrap_or(rune::Color::BLACK);
+        match (p.theme, p.dark) {
+            (0, true) => (hex("#7e7e7e"), hex("#343434")),
+            (0, false) => (hex("#8f8f8f"), hex("#8f8f8f").alpha(0.3)),
+            (_, _) => (p.standard.icon, p.standard.icon.alpha(0.3)),
         }
     }
 }
