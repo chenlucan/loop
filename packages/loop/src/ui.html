@@ -33,6 +33,17 @@
   .project-head .meta { color: var(--muted); font-size: 12px; }
   .project-head .spacer { flex: 1; }
   .group-title { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin: 14px 0 6px; }
+  .team-head { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); }
+  .team-head button { font-size: 12px; padding: 3px 8px; }
+  .progress-line { display: flex; align-items: center; gap: 10px; font-size: 12px; margin: 2px 0 4px; }
+  .bar { display: inline-flex; width: 220px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--chip); flex: none; }
+  .bar i { display: block; height: 100%; }
+  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: start; max-height: 60vh; overflow: auto; }
+  .board-col .group-title { margin-top: 0; }
+  .item { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; display: grid; gap: 3px; }
+  .item .name { font-size: 13px; font-weight: 500; }
+  .item-actions { display: flex; gap: 4px; }
+  .item-actions button { font-size: 11px; padding: 2px 6px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
   .card:hover { border-color: var(--accent); }
@@ -122,6 +133,7 @@
   <form method="dialog" onsubmit="addAgents(event)">
     <h3>Add agents</h3>
     <input type="hidden" name="projectId">
+    <input type="hidden" name="teamId">
     <div class="row">
       <div><label>Role (reads roles/&lt;role&gt;.md)</label><input name="role" required placeholder="quant-dev"></div>
       <div style="flex:.4"><label>How many</label><input name="count" type="number" min="1" max="200" value="1"></div>
@@ -153,6 +165,36 @@
     <div class="actions"><button type="submit" class="primary">Save</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
   </form>
 </dialog>
+<dialog id="teamDialog">
+  <form method="dialog" onsubmit="launchTeam(event)">
+    <h3>Launch a team</h3>
+    <input type="hidden" name="projectId">
+    <div class="muted" style="font-size:12px">Leads and reviewers plan the board; the others take its items one at a time, each in its own worktree and session.</div>
+    <label>Team name</label><input name="name" required placeholder="research">
+    <label>Mission</label><textarea name="mission" style="min-height:44px" placeholder="What this team is for"></textarea>
+    <label>Agents: role, how many, run every (minutes), one role per line</label><textarea name="members" style="min-height:60px">lead 1 60
+developer 3 30</textarea>
+    <label>Model</label><select name="model" class="models"></select>
+    <label>Work to start with: one item per line ("title :: detail")</label><textarea name="items" style="min-height:90px"></textarea>
+    <div class="actions"><button type="submit" class="primary">Launch</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="workDialog">
+  <form method="dialog" onsubmit="addWork(event)">
+    <h3>Add work</h3>
+    <input type="hidden" name="projectId">
+    <label>Items: one per line ("title :: detail")</label><textarea name="items" required style="min-height:120px" placeholder="Signal library :: one module per signal"></textarea>
+    <label>For</label><select name="teamId"></select>
+    <div class="actions"><button type="submit" class="primary">Add</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="boardDialog" style="width:min(1100px,95vw)">
+  <div id="boardBody"></div>
+  <div class="actions"><button type="button" onclick="this.closest('dialog').close()">Close</button></div>
+</dialog>
+
 <div id="toast"></div>
 
 <script>
@@ -263,22 +305,39 @@ function renderFleet() {
 function fleetHtml() {
   if (!state.projects.length) return `<div class="empty">No projects yet. Create one to start adding agents.</div>`
   return state.projects.map((p) => {
-    const roles = [...new Set(p.agents.map((a) => a.role))]
+    const b = p.board, total = b.todo + b.doing + b.blocked + b.done
     return `<section class="project">
       <div class="project-head">
         <h2>${esc(p.name)}</h2>
         <span class="meta">${esc(p.repo)} · base ${esc(p.baseBranch)} · ${p.agents.length} agents${p.contextFiles.length ? " · " + p.contextFiles.map(esc).join(", ") : ""}</span>
         <span class="spacer"></span>
-        <button onclick="openAgentDialog('${p.id}')">Add agents</button>
+        <button onclick="openBoard('${p.id}')">Board</button>
+        <button onclick="openWorkDialog('${p.id}')">Add work</button>
+        <button class="primary" onclick="openTeamDialog('${p.id}')">Launch team</button>
         <button onclick="openSettingsDialog('${p.id}')">Settings</button>
         <button class="danger" onclick="deleteProject('${p.id}', '${esc(p.name)}')">Delete</button>
       </div>
-      ${p.agents.length ? roles.map((role) => `
-        <div class="group-title">${esc(role)} · ${p.agents.filter((a) => a.role === role).length}</div>
-        <div class="grid">${p.agents.filter((a) => a.role === role).map(card).join("")}</div>`).join("")
-      : `<div class="empty">No agents. Add a role such as CEO or quant-dev.</div>`}
+      <div class="progress-line">${bar(b, total)}<span class="muted">${b.done} of ${total} items done · ${b.doing} in progress · <span style="${b.blocked ? "color:var(--bad)" : ""}">${b.blocked} blocked</span> · ${b.todo} to do</span></div>
+      ${p.teams.map((t) => {
+        const members = p.agents.filter((a) => a.teamId === t.id)
+        const paused = members.length > 0 && members.every((a) => !a.enabled)
+        const tt = t.board.todo + t.board.doing + t.board.blocked + t.board.done
+        return `<div class="group-title team-head"><b>${esc(t.name)}</b> · ${members.length} agents${paused ? " · paused" : ""} · ${t.board.done}/${tt} done
+          <span class="spacer"></span>
+          ${members.length ? `<button onclick="setTeam('${t.id}', ${paused})">${paused ? "Resume team" : "Pause team"}</button>` : ""}
+          <button onclick="openAgentDialog('${p.id}', '${t.id}')">Add agents</button></div>
+          ${t.mission ? `<div class="muted" style="font-size:12px;margin:-2px 0 6px">${esc(t.mission)}</div>` : ""}
+          ${members.length ? `<div class="grid">${members.map(card).join("")}</div>` : `<div class="empty">No agents in this team.</div>`}`
+      }).join("")}
     </section>`
   }).join("")
+}
+
+// A bar split by item status.
+function bar(b, total) {
+  if (!total) return `<span class="bar"></span>`
+  const seg = (n, color) => (n ? `<i style="width:${(100 * n) / total}%;background:${color}"></i>` : "")
+  return `<span class="bar">${seg(b.done, "var(--ok)")}${seg(b.doing, "var(--run)")}${seg(b.blocked, "var(--bad)")}</span>`
 }
 
 function card(a) {
@@ -546,10 +605,11 @@ function closePanel() { selected = null; detail = null; $("#panel").classList.re
 
 function fillModels() { document.querySelectorAll("select.models").forEach((s) => (s.innerHTML = modelOptions(s.value))) }
 function openProjectDialog() { fillModels(); $("#projectDialog").showModal() }
-function openAgentDialog(projectId) {
+function openAgentDialog(projectId, teamId) {
   const p = state.projects.find((x) => x.id === projectId)
   fillModels()
   const d = $("#agentDialog"); d.querySelector("[name=projectId]").value = projectId
+  d.querySelector("[name=teamId]").value = teamId ?? ""
   d.querySelector("[name=model]").innerHTML = modelOptions(p?.defaultModel)
   d.showModal()
 }
@@ -579,6 +639,70 @@ async function addAgents(e) {
     const added = await api("POST", `/api/projects/${data.projectId}/agents`, data)
     e.target.closest("dialog").close(); e.target.reset(); toast(`Added ${added.length} agent${added.length === 1 ? "" : "s"}`); refresh()
   } catch (err) { toast(err.message) }
+}
+
+function openTeamDialog(projectId) {
+  const p = state.projects.find((x) => x.id === projectId)
+  fillModels()
+  const d = $("#teamDialog"); d.querySelector("[name=projectId]").value = projectId
+  d.querySelector("[name=model]").innerHTML = modelOptions(p?.defaultModel)
+  d.showModal()
+}
+async function launchTeam(e) {
+  e.preventDefault()
+  const data = formData(e.target)
+  // "quant-dev 3 30" → role, how many, every (minutes); the last two are optional.
+  const members = data.members.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [role, count, every] = l.split(/\s+/)
+    return { role, count: Number(count) || 1, ...(every !== undefined ? { intervalMinutes: Number(every) || 0 } : {}), model: data.model }
+  })
+  try {
+    const r = await api("POST", `/api/projects/${data.projectId}/teams`, { name: data.name, mission: data.mission, members, items: data.items })
+    e.target.closest("dialog").close(); e.target.reset(); toast(`Launched ${r.team.name}: ${r.agents.length} agents, ${r.items.length} items`); refresh()
+  } catch (err) { toast(err.message) }
+}
+function openWorkDialog(projectId) {
+  const p = state.projects.find((x) => x.id === projectId)
+  const d = $("#workDialog"); d.querySelector("[name=projectId]").value = projectId
+  d.querySelector("[name=teamId]").innerHTML = `<option value="">Any team</option>` + p.teams.map((t) => `<option value="${t.id}">Team ${esc(t.name)}</option>`).join("")
+  d.showModal()
+}
+async function addWork(e) {
+  e.preventDefault()
+  const data = formData(e.target)
+  try {
+    const added = await api("POST", `/api/projects/${data.projectId}/items`, data)
+    e.target.closest("dialog").close(); e.target.reset(); toast(`Added ${added.length} item${added.length === 1 ? "" : "s"}`); refresh()
+    if ($("#boardDialog").open) openBoard(data.projectId)
+  } catch (err) { toast(err.message) }
+}
+async function setTeam(id, resume) {
+  try { await api("POST", `/api/teams/${id}/${resume ? "resume" : "pause"}`); refresh() } catch (err) { toast(err.message) }
+}
+async function openBoard(projectId) {
+  const p = state.projects.find((x) => x.id === projectId)
+  const board = await api("GET", `/api/projects/${projectId}/board`)
+  const teams = Object.fromEntries(p.teams.map((t) => [t.id, t.name]))
+  const labels = { doing: "In progress", blocked: "Blocked", todo: "To do", done: "Done" }
+  const act = (i, label, status) => `<button onclick="moveItem('${projectId}', '${i.id}', '${status}')">${label}</button>`
+  const itemHtml = (i) => `<div class="item">
+    <div class="name">${esc(i.title)}</div>
+    <div class="muted" style="font-size:11px">${esc(i.teamId ? teams[i.teamId] ?? "" : "any team")}${i.agent ? " · " + esc(i.agent) : ""}</div>
+    ${i.result ? `<div style="font-size:12px;${i.status === "blocked" ? "color:var(--bad)" : ""}">${esc(i.result)}</div>` : ""}
+    <div class="item-actions">${i.status === "done" ? act(i, "Reopen", "todo") : act(i, "Done", "done")}${i.status === "doing" || i.status === "blocked" ? act(i, "Back to do", "todo") : ""}${i.status === "todo" ? `<button class="danger" onclick="deleteItem('${projectId}', '${i.id}')">Delete</button>` : ""}</div>
+  </div>`
+  const what = (e) => (e.note === "added" ? "added" : { done: "finished", blocked: "flagged a blocker on", doing: "started", todo: "moved back" }[e.status])
+  $("#boardBody").innerHTML = `<h3>${esc(p.name)} board</h3>
+    <div class="board">${["doing", "blocked", "todo", "done"].map((s) => `<div class="board-col"><div class="group-title">${labels[s]} · ${board.items.filter((i) => i.status === s).length}</div>${board.items.filter((i) => i.status === s).map(itemHtml).join("")}</div>`).join("")}</div>
+    <div class="group-title">Activity</div>
+    ${board.events.slice(0, 15).map((e) => `<div style="font-size:12px"><span class="muted">${ago(e.at)}</span> ${esc(e.agent || "someone")} ${what(e)} ${esc(e.title)}${e.note && e.note !== "added" ? " — " + esc(e.note) : ""}</div>`).join("") || `<div class="muted">Nothing yet.</div>`}`
+  if (!$("#boardDialog").open) $("#boardDialog").showModal()
+}
+async function moveItem(projectId, id, status) {
+  try { await api("PATCH", `/api/items/${id}`, { status }); openBoard(projectId); refresh() } catch (err) { toast(err.message) }
+}
+async function deleteItem(projectId, id) {
+  try { await api("DELETE", `/api/items/${id}`); openBoard(projectId); refresh() } catch (err) { toast(err.message) }
 }
 
 api("GET", "/api/models").then((list) => { models = list }).catch(() => {})
