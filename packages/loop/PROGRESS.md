@@ -127,3 +127,11 @@ Verified:
 - [ ] Windows and Linux desktop shell. Needs a decision from the user: Tauri or Electron, and approval to download its toolchain; it also can't be tested on this Mac.
 - [ ] Metrics dashboard (DESIGN.md section 3): on hold by the user's choice.
 - [ ] Optional: run OpenCode in-process with `@opencode/sdk` behind the same runner interface.
+
+## GitHub sync: background connect, 15-second changes
+
+- Cause of the "HTTP 0" in the Use GitHub issues dialog: connecting ran every label, import and issue creation before answering, longer than the dialog waits. A second click started a second connect, and every existing ticket was filed twice (LoopDev: issues 14–39 are pairs).
+- Connect now answers at once and runs the rest in the project's GitHub queue; it does nothing if the project is already connected. Progress and errors are in `githubSync` in the state, shown on the project page ("Connecting: filed 3 of 26 tickets…", "synced just now", "Sync failed: …").
+- Sync reads only issues changed since the last check (`gh api repos/<repo>/issues?labels=loop&state=all&since=…`) every 15 seconds (`LOOP_GH_SYNC_MS`); changes made in Loop are still sent at once.
+- A timed-out request now says "The Loop server didn't answer in time" instead of "HTTP 0".
+- Checked with the stand-in gh at 0.7s per call: connect answered in 0.09s, a second connect filed nothing, 4 tickets became 4 issues; closing #2 and adding #5 on the stand-in showed in Loop within 5s, with one request per check.

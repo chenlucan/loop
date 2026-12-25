@@ -20,6 +20,7 @@ const routes: [string, RegExp, Route][] = [
       ...project,
       git: Loop.isGit(project.repo),
       githubRemote: githubRemote(project.repo),
+      githubSync: project.github ? GitHub.status(project.id) : null,
       // Purpose-file entries that match nothing in the folder yet: shown on the project page, not refused.
       missingFiles: project.contextFiles.filter((file) => !Runner.findsFiles(project.repo, file)),
       board: Store.progress(project.id, undefined, 7).counts,
