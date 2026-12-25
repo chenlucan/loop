@@ -70,8 +70,8 @@ export const Runner = {
     return { changed: before !== after, commits: Number(git("rev-list", "--count", `${before}..${after}`)), head: after.slice(0, 7) }
   },
 
-  // Reads the board lines of a finished run's reply: "Item: done|blocked|in progress — note" for the item the run
-  // worked on, and up to five "New item: title :: detail" proposals, added to the agent's team.
+  // Reads the task lines of a finished run's reply: "Task: done|blocked|in progress — note" for the task the run
+  // worked on, and up to five "New task: title :: detail" proposals, added to the agent's team. "Item" is accepted too.
   applyReport(agent: Agent, item: Item | undefined, reply: string) {
     const report = Runner.readReport(reply)
     if (item && report.status) Store.updateItem(item.id, { status: report.status, result: report.note, ...(report.status === "doing" ? { agentId: agent.id } : {}) }, agent.id)
@@ -82,10 +82,10 @@ export const Runner = {
 
   readReport(reply: string) {
     const clean = (text: string) => text.replace(/^[*_`\s]+|[*_`\s]+$/g, "")
-    const line = reply.match(/^[*_\s>-]*Item[*_]*\s*:[*_]*\s*(done|blocked|in progress|doing)\b[*_]*\s*(?:[—–:-]\s*)?(.*)$/im)
+    const line = reply.match(/^[*_\s>-]*(?:Task|Item)[*_]*\s*:[*_]*\s*(done|blocked|in progress|doing)\b[*_]*\s*(?:[—–:-]\s*)?(.*)$/im)
     const word = line?.[1].toLowerCase()
     const status: ItemStatus | undefined = word === "done" ? "done" : word === "blocked" ? "blocked" : word ? "doing" : undefined
-    const proposals = [...reply.matchAll(/^[*_\s>-]*New item[*_]*\s*:[*_]*\s*(.+)$/gim)].map((m) => {
+    const proposals = [...reply.matchAll(/^[*_\s>-]*New (?:task|item)[*_]*\s*:[*_]*\s*(.+)$/gim)].map((m) => {
       const [title, ...detail] = clean(m[1]).split(" :: ")
       return { title: clean(title).slice(0, 200), detail: detail.join(" :: ").trim() }
     }).filter((p) => p.title)
@@ -269,16 +269,16 @@ function boardSection(project: Project, agent: Agent, item: Item | undefined) {
   const done = Store.items(project.id).filter((i) => i.status === "done").sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
   const show = (i: Item) => `- [${i.status}] ${i.title}${i.agentId ? ` (${names.get(i.agentId) ?? "unassigned"})` : ""}${i.status === "blocked" && i.result ? `: blocked because ${i.result}` : ""}`
   const mine = item
-    ? `### Your work item\n\n**${item.title}**${item.detail ? `\n\n${item.detail}` : ""}${item.result ? `\n\nWhere it stands: ${item.result}` : ""}\n\nWork on this item. When you finish your reply, add one line saying where it stands:\n- \`Item: done — <what you delivered>\` when it is complete,\n- \`Item: in progress — <where it stands>\` to keep it for your next run,\n- \`Item: blocked — <what is in the way>\` when you can't go on without help.`
+    ? `### Your task\n\n**${item.title}**${item.detail ? `\n\n${item.detail}` : ""}${item.result ? `\n\nWhere it stands: ${item.result}` : ""}\n\nWork on this task. When you finish your reply, add one line saying where it stands:\n- \`Task: done — <what you delivered>\` when it is complete,\n- \`Task: in progress — <where it stands>\` to keep it for your next run,\n- \`Task: blocked — <what is in the way>\` when you can't go on without help.`
     : agent.itemMode === "take"
-      ? "### Your work item\n\nThe board has no open item for you. Follow your role and task, and propose items for what should be done next."
-      : "### Your part\n\nYou don't take items yourself: review the board, check finished work, and propose the items the team should do next."
+      ? "### Your task\n\nThe project has no open task for you. Follow your role, and propose tasks for what should be done next."
+      : "### Your part\n\nYou don't take tasks yourself: review the project's tasks, check finished work, and propose the tasks the team should do next."
   return [
-    `## Project board (${open.length} open, ${done.length} done)`,
+    `## Project tasks (${open.length} open, ${done.length} done)`,
     mine,
-    `### Open items\n\n${open.slice(0, 30).map(show).join("\n") || "- (none)"}${open.length > 30 ? `\n- …and ${open.length - 30} more` : ""}`,
+    `### Open tasks\n\n${open.slice(0, 30).map(show).join("\n") || "- (none)"}${open.length > 30 ? `\n- …and ${open.length - 30} more` : ""}`,
     `### Recently done\n\n${done.slice(0, 8).map((i) => `- ${i.title}${i.result ? `: ${i.result}` : ""}`).join("\n") || "- (none)"}`,
-    "To propose new work for the board, add lines like `New item: <title> :: <one-sentence detail>` to your reply (at most five, only work that isn't listed already).",
+    "To propose new tasks, add lines like `New task: <title> :: <one-sentence detail>` to your reply (at most five, only work that isn't listed already).",
   ].join("\n\n")
 }
 
@@ -362,7 +362,7 @@ function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt:
     teamSection(project, agent),
     boardSection(project, agent, item),
     claimsSection(project, agent),
-    `## Task for this run\n\n${item ? `Work on your item (above).${agent.task ? ` Standing instructions: ${agent.task}` : ""}` : agent.task || "Follow the \"Each run\" section of your role."}`,
+    `## This run\n\n${item ? `Work on your task (above).${agent.task ? ` Standing instructions: ${agent.task}` : ""}` : agent.task || "Follow the \"Each run\" section of your role."}`,
     [
       "## Where you work",
       "",
