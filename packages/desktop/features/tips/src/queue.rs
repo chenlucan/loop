@@ -73,6 +73,10 @@ impl Tip {
     /// Desktop has no local install check for the phone app.
     /// Matches `packages/app/src/tips/model.ts` (`#64583` suppresses Hex on `(hover: none)` devices).
     fn applies(self, installed: &Installed) -> bool {
+        // A white-label build (`OPENCODE_RUNE_TIPS=off`) doesn't advertise OpenCode's products.
+        if matches!(option_env!("OPENCODE_RUNE_TIPS"), Some("off")) {
+            return false;
+        }
         match self {
             Tip::Browse => !installed.browse,
             Tip::Hex => !installed.touch && installed.hex == Some(false),
