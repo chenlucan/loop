@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util"
+import { readFileSync } from "node:fs"
 import { Store, home } from "./store.ts"
 import { Loop } from "./loop.ts"
 import { Runner } from "./runner.ts"
@@ -10,7 +11,7 @@ const usage = `loop — run many role-based OpenCode agents on schedules
 
   loop serve [--port 7420] [--no-scheduler]
   loop project create <name> --repo <path> [--context a.md,b.md] [--model provider/model] [--base <branch>] [--roles <dir>]
-  loop agent add <project> --role <role> [--count n] [--every <minutes>] [--model provider/model]
+  loop agent add <project> --role <role> [--team <name>] [--count n] [--every <minutes>] [--model provider/model]
                  [--task "..."] [--inputs a,b] [--output path.md] [--workspace worktree|repo] [--sync] [--permissions p] [--after a,b]
 
   --sync: merge the project's base branch into the agent's worktree before each run
@@ -21,6 +22,10 @@ const usage = `loop — run many role-based OpenCode agents on schedules
     other roles); full uses OpenCode's own defaults
   loop agent set <agent> [--every m] [--model m] [--task "..."] [--enable|--disable] [--sync|--no-sync] [--permissions p] [--after a,b]
   loop agent run <agent>
+  loop team create <project> <name> [--mission "..."] [--member role:count[:every]]... [--items file.txt]
+      Launches a team: its agents and the work it starts with (one item per line, "title :: detail")
+  loop item add <project> "title :: detail" [--team <name>]
+  loop board <project>
   loop list
   loop models
 
@@ -49,6 +54,10 @@ const { positionals, values } = parseArgs({
     sync: { type: "boolean" },
     "no-sync": { type: "boolean" },
     disable: { type: "boolean" },
+    team: { type: "string" },
+    mission: { type: "string" },
+    member: { type: "string", multiple: true },
+    items: { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 })
@@ -110,6 +119,7 @@ async function main() {
       syncBeforeRun: values.sync,
       permissions: permissionsFlag(values.permissions),
       triggerAfter: csv(values.after),
+      teamId: values.team ? requireTeam(positionals[2], values.team).id : undefined,
     })
     return agents.forEach((agent) => console.log(`Added ${agent.name} (${agent.roleFile}, every ${agent.intervalMinutes} min, ${agent.model || "default model"})`))
   }
@@ -141,13 +151,50 @@ async function main() {
     return console.log(`\n${run.reply}`)
   }
 
+  if (command === "team create") {
+    const result = Loop.createTeam(positionals[2] ?? "", {
+      name: positionals[3] ?? "",
+      mission: values.mission,
+      members: (values.member ?? []).map((spec) => {
+        const [role, count, every] = spec.split(":")
+        return { role, count: count ? Number(count) : 1, ...(every ? { intervalMinutes: Number(every) } : {}), model: values.model }
+      }),
+      items: values.items ? readFileSync(values.items, "utf8").split("\n") : [],
+    })
+    return console.log(`Launched team ${result.team.name}: ${result.agents.length} agents (${result.agents.map((a) => a.name).join(", ") || "none"}), ${result.items.length} items`)
+  }
+
+  if (command === "item add") {
+    const project = Store.project(positionals[2] ?? "")
+    if (!project) throw new Error(`Project ${positionals[2] ?? ""} not found`)
+    const items = Loop.addItems(project.id, { teamId: values.team ? requireTeam(project.id, values.team).id : undefined, items: positionals.slice(3) })
+    return items.forEach((item) => console.log(`Added "${item.title}"`))
+  }
+
+  if (command === "board" || positionals[0] === "board") {
+    const project = Store.project(positionals[1] ?? "")
+    if (!project) throw new Error(`Project ${positionals[1] ?? ""} not found`)
+    const teams = new Map(Store.teams(project.id).map((team) => [team.id, team.name]))
+    const board = Loop.board(project.id)
+    for (const status of ["doing", "blocked", "todo", "done"]) {
+      const items = board.items.filter((item) => item.status === status)
+      console.log(`\n${status.toUpperCase()} (${items.length})`)
+      for (const item of items) console.log(`  ${item.title}${item.teamId ? `  [${teams.get(item.teamId)}]` : ""}${item.agent ? `  ${item.agent}` : ""}${item.result ? `\n      ${item.result}` : ""}`)
+    }
+    return
+  }
+
   if (command === "list" || positionals[0] === "list") {
     return Store.projects().forEach((project) => {
-      console.log(`${project.name}  ${project.repo}  (base ${project.baseBranch})`)
-      Store.agents(project.id).map(Loop.view).forEach((agent) => {
-        const status = agent.running ? "running" : agent.lastRun?.status ?? "never run"
-        console.log(`  ${agent.name.padEnd(20)} ${agent.role.padEnd(14)} every ${String(agent.intervalMinutes).padStart(4)} min  ${(agent.model || "default").padEnd(36)} ${agent.enabled ? status : "paused"}`)
-      })
+      const progress = Store.progress(project.id, undefined, 7)
+      console.log(`${project.name}  ${project.repo}  (base ${project.baseBranch})  ${progress.counts.done}/${progress.total} items done`)
+      for (const team of Store.teams(project.id)) {
+        console.log(`  team ${team.name}${team.mission ? `: ${team.mission}` : ""}`)
+        Store.agents(project.id).filter((agent) => agent.teamId === team.id).map(Loop.view).forEach((agent) => {
+          const status = agent.running ? "running" : agent.lastRun?.status ?? "never run"
+          console.log(`    ${agent.name.padEnd(20)} ${agent.role.padEnd(14)} every ${String(agent.intervalMinutes).padStart(4)} min  ${(agent.model || "default").padEnd(36)} ${agent.enabled ? status : "paused"}`)
+        })
+      }
     })
   }
 
@@ -161,6 +208,13 @@ function permissionsFlag(value?: string) {
   if (value === undefined) return undefined
   if (value === "readonly" || value === "builder" || value === "full") return value
   throw new Error("--permissions must be readonly, builder or full")
+}
+
+function requireTeam(projectName: string | undefined, name: string) {
+  const project = Store.project(projectName ?? "")
+  const team = project && Store.teams(project.id).find((t) => t.name.toLowerCase() === name.toLowerCase() || t.id === name)
+  if (!team) throw new Error(`Team ${name} not found in ${projectName ?? ""}`)
+  return team
 }
 
 function requireAgent(name?: string) {

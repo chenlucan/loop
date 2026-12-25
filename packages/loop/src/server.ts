@@ -15,7 +15,12 @@ type Route = (input: { params: string[]; body: Record<string, unknown>; url: URL
 // Method + path pattern → handler. Path params are the regex groups.
 const routes: [string, RegExp, Route][] = [
   ["GET", /^\/api\/state$/, () => ({
-    projects: Store.projects().map((project) => ({ ...project, agents: Store.agents(project.id).map(Loop.view) })),
+    projects: Store.projects().map((project) => ({
+      ...project,
+      board: Store.progress(project.id, undefined, 7).counts,
+      teams: Store.teams(project.id).map((team) => ({ ...team, board: Store.progress(project.id, team.id, 7).counts })),
+      agents: Store.agents(project.id).map(Loop.view),
+    })),
     running: running.size,
     scheduler: { available: schedulerAvailable, enabled: schedulerAvailable && Scheduler.enabled() },
   })],
@@ -55,12 +60,46 @@ const routes: [string, RegExp, Route][] = [
       ...(body.defaultModel !== undefined && { defaultModel: str(body.defaultModel) }),
       ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
     })],
+  // Progress for the dashboards: `?project=<id>` and `?team=<id>` narrow it (default: the whole Loop).
+  ["GET", /^\/api\/progress$/, ({ url }) =>
+    Loop.progress({ projectId: url.searchParams.get("project") || undefined, teamId: url.searchParams.get("team") || undefined }, Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7)))],
+  ["GET", /^\/api\/projects\/([\w]+)\/board$/, ({ params }) => Loop.board(params[0])],
+  // Adds work to the board: `items` is a list, or text with one item per line ("title :: detail").
+  ["POST", /^\/api\/projects\/([\w]+)\/items$/, ({ params, body }) =>
+    Loop.addItems(params[0], { teamId: str(body.teamId), items: lines(body.items ?? body.title) })],
+  ["PATCH", /^\/api\/items\/([\w]+)$/, ({ params, body }) =>
+    Loop.updateItem(params[0], {
+      ...(body.title !== undefined && { title: str(body.title) }),
+      ...(body.detail !== undefined && { detail: str(body.detail) }),
+      ...(body.teamId !== undefined && { teamId: str(body.teamId) }),
+      ...(body.status !== undefined && { status: str(body.status) }),
+      ...(body.result !== undefined && { result: str(body.result) }),
+      ...(body.priority !== undefined && { priority: Number(body.priority) || 0 }),
+    })],
+  ["DELETE", /^\/api\/items\/([\w]+)$/, ({ params }) => (Store.deleteItem(params[0]), { ok: true })],
+  // Launches a team: `members` is a list of { role, count, intervalMinutes, model, permissions, task }.
+  ["POST", /^\/api\/projects\/([\w]+)\/teams$/, ({ params, body }) =>
+    Loop.createTeam(params[0], {
+      name: str(body.name),
+      mission: str(body.mission),
+      members: (Array.isArray(body.members) ? body.members : []).map((member: Record<string, unknown>) => ({
+        role: str(member.role),
+        count: Number(member.count ?? 1),
+        ...agentFields(member),
+      })),
+      items: lines(body.items),
+    })],
+  ["PATCH", /^\/api\/teams\/([\w]+)$/, ({ params, body }) =>
+    Loop.updateTeam(params[0], { ...(body.name !== undefined && { name: str(body.name) }), ...(body.mission !== undefined && { mission: str(body.mission) }) })],
+  ["POST", /^\/api\/teams\/([\w]+)\/(pause|resume)$/, ({ params }) => Loop.setTeamEnabled(params[0], params[1] === "resume")],
+  ["DELETE", /^\/api\/teams\/([\w]+)$/, ({ params }) => Loop.deleteTeam(params[0])],
   ["DELETE", /^\/api\/projects\/([\w]+)$/, ({ params }) => (Store.deleteProject(params[0]), { ok: true })],
   ["POST", /^\/api\/projects\/([\w]+)\/agents$/, ({ params, body }) =>
     Loop.addAgents(params[0], {
       role: str(body.role),
       count: Number(body.count ?? 1),
       ...agentFields(body),
+      ...(body.teamId !== undefined && { teamId: str(body.teamId) }),
     })],
   ["GET", /^\/api\/agents\/([\w]+)$/, ({ params }) => {
     const agent = Store.agent(params[0]) ?? notFound()
@@ -81,11 +120,14 @@ const routes: [string, RegExp, Route][] = [
     return { ok: true, sharedWith: Store.agents(agent.projectId).filter((other) => other.roleFile === agent.roleFile).length }
   }],
   ["PATCH", /^\/api\/agents\/([\w]+)$/, ({ params, body }) => {
-    const agent = Store.updateAgent(params[0], agentFields(body)) ?? notFound()
+    const fields = agentFields(body)
+    const current = Store.agent(params[0]) ?? notFound()
+    if (fields.teamId && !Store.teams(current.projectId).some((team) => team.id === fields.teamId)) throw new Error("That team is not in this agent's project")
+    const agent = Store.updateAgent(params[0], fields) ?? notFound()
     Runner.refreshAgentConfig(agent)
     return agent
   }],
-  ["DELETE", /^\/api\/agents\/([\w]+)$/, ({ params }) => (Store.deleteAgent(params[0]), { ok: true })],
+  ["DELETE", /^\/api\/agents\/([\w]+)$/, ({ params }) => Loop.deleteAgent(params[0])],
   ["POST", /^\/api\/agents\/([\w]+)\/run$/, ({ params }) => {
     const agent = Store.agent(params[0]) ?? notFound()
     if (running.has(agent.id)) throw new Error(`${agent.name} is already running`)
@@ -148,11 +190,17 @@ function agentFields(body: Record<string, unknown>): Partial<Omit<Agent, "id" | 
     // An empty value (the add dialog's "from the role") leaves the role default.
     ...(body.permissions !== undefined && body.permissions !== "" && { permissions: body.permissions === "readonly" || body.permissions === "full" ? body.permissions : ("builder" as const) }),
     // Forms send "on" for a ticked checkbox; JSON callers send booleans.
+    ...(body.teamId !== undefined && body.teamId !== "" && { teamId: str(body.teamId) }),
+    ...(body.itemMode !== undefined && body.itemMode !== "" && { itemMode: body.itemMode === "plan" ? ("plan" as const) : ("take" as const) }),
     ...(body.syncBeforeRun !== undefined && { syncBeforeRun: body.syncBeforeRun === true || body.syncBeforeRun === "on" || body.syncBeforeRun === "true" }),
   }
 }
 
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "")
+
+// Accepts an array, or a string with one entry per line (entries may contain commas).
+const lines = (value: unknown) =>
+  (Array.isArray(value) ? value.map((v) => (typeof v === "string" ? v : String((v as { title?: unknown })?.title ?? ""))) : str(value).split("\n")).map((line) => line.trim()).filter(Boolean)
 
 // Accepts an array or a comma/newline separated string.
 const list = (value: unknown) =>
