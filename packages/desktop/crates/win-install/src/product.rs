@@ -12,7 +12,11 @@ pub const EXE: &str = "opencode-desktop.exe";
 /// The app's packaged library beside [`EXE`] (`apps/desktop-thin` + `apps/desktop-library`).
 pub const DLL: &str = "opencode-desktop.dll";
 /// Display publisher name shown in Apps & features and PE `CompanyName`.
-pub const PUBLISHER: &str = "OpenCode";
+/// A white-label build names its own (`OPENCODE_RUNE_PUBLISHER`).
+pub const PUBLISHER: &str = match option_env!("OPENCODE_RUNE_PUBLISHER") {
+    Some(name) => name,
+    None => "OpenCode",
+};
 pub const HOMEPAGE: &str = "https://opencode.ai";
 /// The official scheme and channel app IDs from `packages/desktop/electron-builder.config.ts`.
 pub const OPENCODE_SCHEME: &str = "opencode";
@@ -20,7 +24,12 @@ pub const STABLE_ID: &str = "ai.opencode.desktop";
 pub const DEV_ID: &str = "ai.opencode.desktop.dev";
 pub const LOCAL_ID: &str = "ai.opencode.desktop.local";
 /// Internal single-instance lock namespace shared across upgrades.
-pub(crate) const FAMILY: &str = "anomaly.opencode-rune";
+/// A white-label build keeps its own (`OPENCODE_RUNE_FAMILY`), so it never shares OpenCode's lock or
+/// its install family on Windows.
+pub(crate) const FAMILY: &str = match option_env!("OPENCODE_RUNE_FAMILY") {
+    Some(family) => family,
+    None => "anomaly.opencode-rune",
+};
 /// Pre-consolidation Windows Rune dev uninstall/registration ID, retained for migration.
 #[cfg(feature = "runtime")]
 pub(crate) const LEGACY_RUNE_ID: &str = "anomaly.opencode-rune";

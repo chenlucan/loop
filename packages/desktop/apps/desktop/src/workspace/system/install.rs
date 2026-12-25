@@ -335,6 +335,11 @@ fn data_free(exe: &Path) -> Result<(), String> {
 /// stable and beta their own, dev (and a local build) `rune-opencode`; every build
 /// `rune-opencode` under this run's `RUNE_DIRS_ROOT`.
 fn folder_of(id: &str) -> String {
+    // A white-label build (`OPENCODE_RUNE_DATA_ID`) has one folder of its own and knows no others.
+    if let Some(data) = option_env!("OPENCODE_RUNE_DATA_ID") {
+        let _ = id;
+        return data.to_owned();
+    }
     if crate::dirs::rooted() {
         return "rune-opencode".to_owned();
     }

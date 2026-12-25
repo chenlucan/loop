@@ -32,10 +32,16 @@ use rune::dirs::AppDirs;
 
 use crate::App;
 
+/// The folders' base name. A white-label build sets `OPENCODE_RUNE_DATA_ID` at build time so its
+/// settings, database, plugins and logs never mix with OpenCode's (and its single-instance lock,
+/// keyed by this folder, never hands a launch to a running OpenCode).
 #[cfg(not(target_arch = "wasm32"))]
-const APP_ID: &str = "rune-opencode";
+const APP_ID: &str = match option_env!("OPENCODE_RUNE_DATA_ID") {
+    Some(id) => id,
+    None => "rune-opencode",
+};
 #[cfg(not(target_arch = "wasm32"))]
-const DEBUG_APP_ID: &str = "rune-opencode.debug";
+const DEBUG_SUFFIX: &str = ".debug";
 
 /// The app's folders, for code that removes them (`install`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,9 +53,16 @@ pub(crate) fn app() -> Option<&'static AppDirs> {
         if dirs.is_rooted() {
             return Some(dirs);
         }
-        AppDirs::new(if cfg!(debug_assertions) { DEBUG_APP_ID } else { release_id() })
+        AppDirs::new(if cfg!(debug_assertions) { debug_id() } else { release_id() })
     })
     .as_ref()
+}
+
+/// A debug build's folders' name: `rune-opencode.debug`, or the white-label base's own.
+#[cfg(not(target_arch = "wasm32"))]
+fn debug_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| format!("{APP_ID}{DEBUG_SUFFIX}"))
 }
 
 /// A release build's folders' name: `rune-opencode`, or a pull request's build's own
@@ -116,9 +129,14 @@ pub fn cache() -> Option<PathBuf> { None }
 /// never share one `motion.jsonl`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn logs() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    fn logs_id() -> &'static str {
+        // `~/Library/Logs/opencode-rune*` by default; a white-label build logs under its data name.
+        if option_env!("OPENCODE_RUNE_DATA_ID").is_some() { APP_ID } else { "opencode-rune" }
+    }
     let app = app()?;
     #[cfg(target_os = "macos")]
-    let logs = app.sibling(&format!("opencode-rune{}", app.id().strip_prefix(APP_ID).unwrap_or_default())).logs().to_owned();
+    let logs = app.sibling(&format!("{}{}", logs_id(), app.id().strip_prefix(APP_ID).unwrap_or_default())).logs().to_owned();
     #[cfg(not(target_os = "macos"))]
     let logs = app.logs().to_owned();
     Some(logs)
@@ -161,6 +179,10 @@ pub fn updates() -> Option<PathBuf> { None }
 ///   `perf/launch.bench.ts`, which places its fixture under `config/ai.opencode.desktop`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn official() -> Vec<PathBuf> {
+    // A white-label build doesn't import OpenCode's settings, tabs or staged CLI.
+    if option_env!("OPENCODE_RUNE_DATA_ID").is_some() {
+        return Vec::new();
+    }
     let Some(app) = app() else { return Vec::new() };
     let names: &[&str] = if app.is_rooted() || cfg!(debug_assertions) {
         &["ai.opencode.desktop.dev", "ai.opencode.desktop"]
