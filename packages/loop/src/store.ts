@@ -40,8 +40,39 @@ export type Agent = {
   permissions: "readonly" | "builder" | "full"
   // Agent names or roles in the same project; when one of them publishes a changed output file, this agent runs.
   triggerAfter: string[]
+  // The team the agent belongs to, in the agent's project.
+  teamId: string
+  // "take": works on the board's items, one at a time. "plan": reads the board and proposes items (leads,
+  // reviewers). Both may propose items.
+  itemMode: "take" | "plan"
   createdAt: number
 }
+
+// A group of agents in a project, launched, paused and measured together. A project has at least one.
+export type Team = { id: string; projectId: string; name: string; mission: string; createdAt: number }
+
+export type ItemStatus = "todo" | "doing" | "blocked" | "done"
+
+// A piece of pre-defined work on the project's board. `teamId` empty means any team may take it.
+export type Item = {
+  id: string
+  projectId: string
+  teamId: string
+  title: string
+  detail: string
+  status: ItemStatus
+  agentId: string
+  // "user", or the id of the agent that proposed it.
+  createdBy: string
+  // The latest note from whoever worked on it: what was done, or why it is blocked.
+  result: string
+  priority: number
+  createdAt: number
+  updatedAt: number
+  finishedAt: number | null
+}
+
+export type ItemEvent = { itemId: string; at: number; agentId: string; status: ItemStatus; note: string }
 
 export type Run = {
   id: string
@@ -99,6 +130,24 @@ if (!columns("agent").includes("permissions")) db.exec("ALTER TABLE agent ADD CO
 if (!columns("agent").includes("trigger_after")) db.exec("ALTER TABLE agent ADD COLUMN trigger_after TEXT NOT NULL DEFAULT '[]'")
 if (!columns("run").includes("notes")) db.exec("ALTER TABLE run ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
 
+db.exec(`CREATE TABLE IF NOT EXISTS team (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  mission TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE (project_id, name)
+)`)
+db.exec(`CREATE TABLE IF NOT EXISTS item (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, team_id TEXT NOT NULL,
+  title TEXT NOT NULL, detail TEXT NOT NULL, status TEXT NOT NULL, agent_id TEXT NOT NULL, created_by TEXT NOT NULL,
+  result TEXT NOT NULL, priority INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, finished_at INTEGER
+)`)
+db.exec("CREATE INDEX IF NOT EXISTS item_board ON item (project_id, status, priority, created_at)")
+db.exec(`CREATE TABLE IF NOT EXISTS item_event (
+  item_id TEXT NOT NULL REFERENCES item(id) ON DELETE CASCADE, project_id TEXT NOT NULL, at INTEGER NOT NULL,
+  agent_id TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL
+)`)
+db.exec("CREATE INDEX IF NOT EXISTS item_event_feed ON item_event (project_id, at DESC)")
+if (!columns("agent").includes("team_id")) db.exec("ALTER TABLE agent ADD COLUMN team_id TEXT NOT NULL DEFAULT ''")
+if (!columns("agent").includes("item_mode")) db.exec("ALTER TABLE agent ADD COLUMN item_mode TEXT NOT NULL DEFAULT ''")
+
 type Row = Record<string, unknown>
 
 const toProject = (r: Row): Project => ({
@@ -129,7 +178,28 @@ const toAgent = (r: Row): Agent => ({
   syncBeforeRun: r.sync_before_run === 1,
   permissions: r.permissions === "readonly" || r.permissions === "builder" ? r.permissions : "full",
   triggerAfter: JSON.parse(String(r.trigger_after ?? "[]")),
+  teamId: String(r.team_id ?? ""),
+  itemMode: r.item_mode === "plan" || (r.item_mode !== "take" && r.permissions === "readonly") ? "plan" : "take",
   createdAt: Number(r.created_at),
+})
+
+const toTeam = (r: Row): Team => ({ id: String(r.id), projectId: String(r.project_id), name: String(r.name), mission: String(r.mission), createdAt: Number(r.created_at) })
+
+const statuses: ItemStatus[] = ["todo", "doing", "blocked", "done"]
+const toItem = (r: Row): Item => ({
+  id: String(r.id),
+  projectId: String(r.project_id),
+  teamId: String(r.team_id),
+  title: String(r.title),
+  detail: String(r.detail),
+  status: statuses.includes(r.status as ItemStatus) ? (r.status as ItemStatus) : "todo",
+  agentId: String(r.agent_id),
+  createdBy: String(r.created_by),
+  result: String(r.result),
+  priority: Number(r.priority),
+  createdAt: Number(r.created_at),
+  updatedAt: Number(r.updated_at),
+  finishedAt: r.finished_at === null ? null : Number(r.finished_at),
 })
 
 const toRun = (r: Row): Run => ({
@@ -235,6 +305,7 @@ export const Store = {
       project.defaultModel,
       project.createdAt,
     )
+    Store.createTeam({ projectId: project.id, name: "core", mission: "" })
     return project
   },
 
@@ -272,7 +343,7 @@ export const Store = {
   createAgent: (input: Omit<Agent, "id" | "createdAt">) => {
     const agent = { ...input, id: newId(), createdAt: Date.now() }
     db.prepare(
-      "INSERT INTO agent (id, project_id, name, role, role_file, task, inputs, output, interval_minutes, model, workspace, repo, enabled, sync_before_run, permissions, trigger_after, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO agent (id, project_id, name, role, role_file, task, inputs, output, interval_minutes, model, workspace, repo, enabled, sync_before_run, permissions, trigger_after, team_id, item_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       agent.id,
       agent.projectId,
@@ -290,6 +361,8 @@ export const Store = {
       agent.syncBeforeRun ? 1 : 0,
       agent.permissions,
       JSON.stringify(agent.triggerAfter),
+      agent.teamId,
+      agent.itemMode,
       agent.createdAt,
     )
     return agent
@@ -300,7 +373,7 @@ export const Store = {
     if (!current) return undefined
     const next = { ...current, ...patch }
     db.prepare(
-      "UPDATE agent SET name = ?, role = ?, role_file = ?, task = ?, inputs = ?, output = ?, interval_minutes = ?, model = ?, workspace = ?, repo = ?, enabled = ?, sync_before_run = ?, permissions = ?, trigger_after = ? WHERE id = ?",
+      "UPDATE agent SET name = ?, role = ?, role_file = ?, task = ?, inputs = ?, output = ?, interval_minutes = ?, model = ?, workspace = ?, repo = ?, enabled = ?, sync_before_run = ?, permissions = ?, trigger_after = ?, team_id = ?, item_mode = ? WHERE id = ?",
     ).run(
       next.name,
       next.role,
@@ -316,6 +389,8 @@ export const Store = {
       next.syncBeforeRun ? 1 : 0,
       next.permissions,
       JSON.stringify(next.triggerAfter),
+      next.teamId,
+      next.itemMode,
       current.id,
     )
     return next
@@ -358,4 +433,119 @@ export const Store = {
     db
       .prepare("UPDATE run SET status = 'failed', finished_at = ?, error = 'Loop stopped during this run' WHERE status = 'running'")
       .run(Date.now()),
+  teams: (projectId?: string) =>
+    (projectId
+      ? db.prepare("SELECT * FROM team WHERE project_id = ? ORDER BY created_at").all(projectId)
+      : db.prepare("SELECT * FROM team ORDER BY created_at").all()
+    ).map(toTeam),
+
+  team: (id: string) => {
+    const row = db.prepare("SELECT * FROM team WHERE id = ?").get(id)
+    return row ? toTeam(row) : undefined
+  },
+
+  createTeam: (input: Omit<Team, "id" | "createdAt">) => {
+    const team = { ...input, id: newId(), createdAt: Date.now() }
+    db.prepare("INSERT INTO team (id, project_id, name, mission, created_at) VALUES (?, ?, ?, ?, ?)").run(team.id, team.projectId, team.name, team.mission, team.createdAt)
+    return team
+  },
+
+  updateTeam: (id: string, patch: Partial<Pick<Team, "name" | "mission">>) => {
+    const current = Store.team(id)
+    if (!current) return undefined
+    const next = { ...current, ...patch }
+    db.prepare("UPDATE team SET name = ?, mission = ? WHERE id = ?").run(next.name, next.mission, id)
+    return next
+  },
+
+  // The team's own items become anyone's; its agents must be deleted first.
+  deleteTeam: (id: string) => {
+    db.prepare("UPDATE item SET team_id = '' WHERE team_id = ?").run(id)
+    db.prepare("DELETE FROM team WHERE id = ?").run(id)
+  },
+
+  items: (projectId: string) =>
+    db.prepare("SELECT * FROM item WHERE project_id = ? ORDER BY priority, created_at").all(projectId).map(toItem),
+
+  item: (id: string) => {
+    const row = db.prepare("SELECT * FROM item WHERE id = ?").get(id)
+    return row ? toItem(row) : undefined
+  },
+
+  createItem: (input: Pick<Item, "projectId" | "title"> & Partial<Pick<Item, "teamId" | "detail" | "createdBy" | "priority">>) => {
+    const now = Date.now()
+    const last = db.prepare("SELECT max(priority) AS p FROM item WHERE project_id = ?").get(input.projectId)?.p
+    const item: Item = {
+      id: newId(), projectId: input.projectId, teamId: input.teamId ?? "", title: input.title, detail: input.detail ?? "",
+      status: "todo", agentId: "", createdBy: input.createdBy ?? "user", result: "",
+      priority: input.priority ?? (last === null || last === undefined ? 0 : Number(last) + 1),
+      createdAt: now, updatedAt: now, finishedAt: null,
+    }
+    db.prepare(
+      "INSERT INTO item (id, project_id, team_id, title, detail, status, agent_id, created_by, result, priority, created_at, updated_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+    ).run(item.id, item.projectId, item.teamId, item.title, item.detail, item.status, item.agentId, item.createdBy, item.result, item.priority, now, now)
+    db.prepare("INSERT INTO item_event (item_id, project_id, at, agent_id, status, note) VALUES (?, ?, ?, ?, 'todo', 'added')").run(item.id, item.projectId, now, item.createdBy)
+    return item
+  },
+
+  // Changes an item and records what happened in its history. Moving to "todo" unassigns it.
+  updateItem: (id: string, patch: Partial<Pick<Item, "title" | "detail" | "teamId" | "status" | "agentId" | "result" | "priority">>, by = "user") => {
+    const current = Store.item(id)
+    if (!current) return undefined
+    // Fields a caller passes as undefined keep their current value.
+    const given = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
+    const next = { ...current, ...given, updatedAt: Date.now() }
+    if (next.status === "todo") next.agentId = ""
+    next.finishedAt = next.status === "done" ? (current.finishedAt ?? next.updatedAt) : null
+    db.prepare("UPDATE item SET title = ?, detail = ?, team_id = ?, status = ?, agent_id = ?, result = ?, priority = ?, updated_at = ?, finished_at = ? WHERE id = ?")
+      .run(next.title, next.detail, next.teamId, next.status, next.agentId, next.result, next.priority, next.updatedAt, next.finishedAt, id)
+    if (given.status !== undefined && (given.status !== current.status || given.result))
+      db.prepare("INSERT INTO item_event (item_id, project_id, at, agent_id, status, note) VALUES (?, ?, ?, ?, ?, ?)").run(id, next.projectId, next.updatedAt, by, next.status, patch.result ?? "")
+    return next
+  },
+
+  deleteItem: (id: string) => db.prepare("DELETE FROM item WHERE id = ?").run(id),
+
+  // The item an agent works on this run: the one it already has in progress, else the first open item for its
+  // team (or for any team), which becomes its. Synchronous, so two agents starting together get different items.
+  takeItem: (agent: Agent) => {
+    const mine = db.prepare("SELECT * FROM item WHERE agent_id = ? AND status = 'doing' ORDER BY updated_at LIMIT 1").get(agent.id)
+    if (mine) return toItem(mine)
+    const next = db
+      .prepare("SELECT * FROM item WHERE project_id = ? AND status = 'todo' AND (team_id = '' OR team_id = ?) ORDER BY team_id = '' , priority, created_at LIMIT 1")
+      .get(agent.projectId, agent.teamId)
+    if (!next) return undefined
+    return Store.updateItem(String(next.id), { status: "doing", agentId: agent.id }, agent.id)
+  },
+
+  itemEvents: (projectId: string, limit = 50) =>
+    db.prepare("SELECT * FROM item_event WHERE project_id = ? ORDER BY at DESC LIMIT ?").all(projectId, limit).map(
+      (r): ItemEvent & { title: string } => ({
+        itemId: String(r.item_id), at: Number(r.at), agentId: String(r.agent_id),
+        status: statuses.includes(r.status as ItemStatus) ? (r.status as ItemStatus) : "todo", note: String(r.note),
+        title: String(db.prepare("SELECT title FROM item WHERE id = ?").get(String(r.item_id))?.title ?? ""),
+      }),
+    ),
+
+  // Board counts and how many items were finished per local day over the last `days`, for a project or one team.
+  progress: (projectId: string, teamId: string | undefined, days: number) => {
+    const scope = teamId ? " AND team_id = ?" : ""
+    const args: string[] = teamId ? [projectId, teamId] : [projectId]
+    const counts = Object.fromEntries(statuses.map((status) => [status, 0])) as Record<ItemStatus, number>
+    for (const r of db.prepare(`SELECT status, count(*) AS n FROM item WHERE project_id = ?${scope} GROUP BY status`).all(...args))
+      counts[String(r.status) as ItemStatus] = Number(r.n)
+    const since = Date.now() - days * 24 * 60 * 60_000
+    const finished = db
+      .prepare(`SELECT date(finished_at / 1000, 'unixepoch', 'localtime') AS day, count(*) AS n FROM item WHERE project_id = ?${scope} AND finished_at >= ? GROUP BY 1 ORDER BY 1`)
+      .all(...args, since)
+      .map((r) => ({ day: String(r.day), done: Number(r.n) }))
+    return { counts, total: statuses.reduce((sum, s) => sum + counts[s], 0), finished }
+  },
+}
+
+// Every project has at least one team, and every agent is in one: projects and agents from before teams
+// existed join a team named "core".
+for (const project of Store.projects()) {
+  const team = Store.teams(project.id)[0] ?? Store.createTeam({ projectId: project.id, name: "core", mission: "" })
+  db.prepare("UPDATE agent SET team_id = ? WHERE project_id = ? AND team_id NOT IN (SELECT id FROM team WHERE project_id = ?)").run(team.id, project.id, project.id)
 }
