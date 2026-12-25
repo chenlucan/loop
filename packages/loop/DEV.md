@@ -142,7 +142,7 @@ Every 10 minutes the build loop runs one iteration:
 
 - [ ] Sync edge cases from the review: reconnecting after a disconnect should push Loop's state (and forget issue numbers if the repository changed); a run's report shouldn't overwrite a ticket a person changed during the run.
 
-- [ ] Agents open pull requests: one branch per ticket from the base branch, the agent opens a PR with "Closes #N" through `gh`, the ticket shows its PR; a ticket is done when its PR merges.
+- [x] Agents' work ships as pull requests (opt-in per project, needs GitHub issues): one branch per ticket from the base branch on GitHub; when the agent reports done, Loop pushes the branch and opens a PR that closes the issue; the ticket is "In review" (label `loop:review`) until the PR merges (done) or is closed unmerged (blocked). Checked with stand-in gh and opencode and a local origin; not yet on a real repository.
 - [ ] Review and merge gate: reviewers review open PRs as GitHub reviews; CI must pass; per-project merge policy (a person approves, the default; or agents merge when CI passes and a reviewer approved).
 - [ ] Budgets and quiet runs: daily budget per team (pause and "Out of budget"); skip a run when the agent has no ticket and nothing changed; pause a provider's agents on credit or rate-limit errors and show it under Needs you.
 - [ ] Roles v2 and team templates: tech-lead, researcher, brainstorm, ticket-proposer roles; Product, Research and Quant research templates in New team.

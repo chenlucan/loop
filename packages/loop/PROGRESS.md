@@ -156,3 +156,12 @@ An independent review of the 35 unpushed commits found 9 defects; fixed before p
 - Tickets sent to the API as `{ title, detail }` keep their detail.
 Checked with the stand-in gh at 0.8s a call: delete right after adding closed its issue as not planned and the ticket stayed gone; a CLI ticket was filed; marking a ticket done during a slow read kept it done and closed its issue; connect answered in 0.07s.
 Not fixed, listed in DEV.md: reconnecting after a disconnect, and a run's report overwriting a ticket changed during the run.
+
+## Phase 2, step 1: pull requests; sidebar sections; livelier agent cards
+
+- `src/delivery.ts`: branch per ticket from the GitHub base, push with gh's credentials, open or reuse the PR ("Closes #N"), and PR state. The runner switches the worktree before the run and delivers after a `Ticket: done`; the agent's instructions name the ticket branch and say Loop pushes. Tickets gain `review`, `pr`, `prUrl`; projects gain `pullRequests` (PATCH `/api/projects/:id`, refused without GitHub issues).
+- GitHub sync: `loop:review` label both ways; open PRs checked each sync (merged → done with "Merged in pull request #N", closed → blocked).
+- Desktop: "Finished tickets become pull requests" switch on the project page (confirms first), "In review" badges and PR chips that open the PR, review counts on team cards and progress bars.
+- Sidebar (user feedback): LOOP header with Dashboard and Sessions, then PROJECTS and TEAMS as separate spaced sections with counts, "+" buttons and health dots.
+- Agent cards (user feedback): wider and roomier, a role avatar, a status pill; working agents glow green (tinted fill, outline, pulsing dot, shimmering current work), failed ones are tinted red, paused ones dim; a "PR #N in review" chip.
+- Checked: stand-in opencode commits on the ticket branch; Loop pushed `loop/pr-repo/ticket-1-add-a-changelog` to a local origin (report file kept out), opened PR #2 "Closes #1", ticket and issue went to review; marking the PR merged made the ticket done and closed the issue. Headless renders of the team page (one agent working, one in review) and the project page switch.
