@@ -20,6 +20,7 @@ export const Loop = {
     return Store.createProject({
       name,
       github: "",
+      pullRequests: false,
       description: input.description?.trim() ?? "",
       repo,
       baseBranch: isGit ? input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD") : "",
@@ -30,9 +31,10 @@ export const Loop = {
   },
 
   // The name and repository stay as created: worktrees, branches and output folders are named after them.
-  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string }) {
+  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string; pullRequests?: boolean }) {
     const project = Store.project(id)
     if (!project) throw new Error("Not found")
+    if (patch.pullRequests && !project.github) throw new Error("Pull requests need the project's tickets to be GitHub issues first")
     if (patch.baseBranch !== undefined && Loop.isGit(project.repo)) {
       if (!patch.baseBranch) throw new Error("Base branch is required")
       try {
@@ -179,7 +181,6 @@ export const Loop = {
   updateItem(id: string, patch: { title?: string; detail?: string; teamId?: string; status?: string; result?: string; priority?: number }) {
     const item = Store.item(id)
     if (!item) throw new Error("Not found")
-    const statuses: ItemStatus[] = ["todo", "doing", "blocked", "done"]
     if (patch.status !== undefined && !statuses.includes(patch.status as ItemStatus)) throw new Error(`Status is one of ${statuses.join(", ")}`)
     if (patch.teamId && !Store.teams(item.projectId).some((team) => team.id === patch.teamId)) throw new Error("That team is not in this project")
     if (patch.title !== undefined && !patch.title.trim()) throw new Error("Title is required")
@@ -218,22 +219,22 @@ export const Loop = {
     const names = new Map(Store.agents(projectId).map((a) => [a.id, a.name]))
     const latest = events[0]
     const moved = Math.max(latest?.at ?? 0, ...last.map((r) => r.finishedAt ?? r.startedAt))
-    const open = count("todo") + count("doing")
+    const open = count("todo") + count("doing") + count("review")
     const health =
       !agents.length || paused === agents.length ? "paused"
       : count("blocked") || failed ? "blocked"
       : open && moved < now - day ? "attention"
-      : runningNow || count("doing") ? "working"
+      : runningNow || count("doing") || count("review") ? "working"
       : !open ? "idle"
       : "on track"
-    const verb = (status: string, note: string) => (note === "added" ? "added" : status === "done" ? "finished" : status === "blocked" ? "is blocked on" : status === "doing" ? "started" : "moved back")
+    const verb = (status: string, note: string) => (note === "added" ? "added" : status === "done" ? "finished" : status === "blocked" ? "is blocked on" : status === "doing" ? "started" : status === "review" ? "opened a pull request for" : "moved back")
     return {
       health,
       agents: agents.length,
       running: runningNow,
       paused,
       failed,
-      tickets: { todo: count("todo"), doing: count("doing"), blocked: count("blocked"), done: count("done") },
+      tickets: { todo: count("todo"), doing: count("doing"), review: count("review"), blocked: count("blocked"), done: count("done") },
       doneThisWeek: tickets.filter((i) => i.finishedAt && i.finishedAt > now - 7 * day).length,
       blockedOn: tickets.filter((i) => i.status === "blocked").map((i) => ({ title: i.title, why: i.result })).slice(0, 3),
       latest: latest ? { at: latest.at, text: `${latest.agentId === "user" ? "You" : (names.get(latest.agentId) ?? "An agent")} ${verb(latest.status, latest.note)} ${latest.title}` } : null,

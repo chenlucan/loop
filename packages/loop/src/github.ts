@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process"
+import { Delivery } from "./delivery.ts"
 import { Store, type Item, type ItemChange, type Project } from "./store.ts"
 
 // Tickets as GitHub issues. A connected project's tickets are the issues labeled `loop` in its repository:
@@ -12,6 +13,7 @@ const LABELS = [
   { name: "loop", color: "5319e7", description: "A ticket for Loop's agents" },
   { name: "loop:doing", color: "fbca04", description: "A Loop agent is working on it" },
   { name: "loop:blocked", color: "d73a4a", description: "A Loop agent is blocked on it" },
+  { name: "loop:review", color: "1d76db", description: "Its pull request waits for review" },
 ]
 
 export const GitHub = {
@@ -72,7 +74,7 @@ export const GitHub = {
   disconnect(project: Project) {
     sync.delete(project.id)
     since.delete(project.id)
-    return Store.updateProject(project.id, { github: "" })
+    return Store.updateProject(project.id, { github: "", pullRequests: false })
   },
 
   // Reads the project's `loop` issues changed since the last read (all of them the first time) and brings Loop's
@@ -85,7 +87,7 @@ export const GitHub = {
     const teams = Store.teams(project.id)
     for (const issue of issues) {
       const labels = issue.labels.map((l) => l.name)
-      const status = issue.state === "closed" ? "done" : labels.includes("loop:blocked") ? "blocked" : labels.includes("loop:doing") ? "doing" : "todo"
+      const status = issue.state === "closed" ? "done" : labels.includes("loop:blocked") ? "blocked" : labels.includes("loop:review") ? "review" : labels.includes("loop:doing") ? "doing" : "todo"
       const team = teams.find((t) => labels.includes(teamLabel(t.name)))
       const detail = stripFooter(issue.body ?? "")
       const item = Store.itemByIssue(project.id, issue.number)
@@ -113,6 +115,12 @@ export const GitHub = {
     // GitHub's `since` compares update times, so the next read starts at the newest one seen.
     const newest = issues.map((i) => i.updated_at).sort().at(-1)
     if (newest) since.set(project.id, newest)
+    // Tickets in review: done when their pull request merged, blocked when it was closed without merging.
+    for (const item of Store.items(project.id).filter((i) => i.status === "review" && i.pr)) {
+      const state = await Delivery.state(project.github, item.pr)
+      if (state === "MERGED") Store.updateItem(item.id, { status: "done", result: `Merged in pull request #${item.pr}.` }, item.agentId || "user")
+      if (state === "CLOSED") Store.updateItem(item.id, { status: "blocked", result: `Pull request #${item.pr} was closed without merging.` }, item.agentId || "user")
+    }
     // Tickets without an issue (a failed create, or made by the CLI, which doesn't sync) are filed now.
     if (GitHub.status(project.id).state !== "connecting") {
       for (const item of Store.items(project.id).filter((i) => !i.issue)) {
@@ -202,30 +210,35 @@ async function sendStatus(repo: string, issue: number, from: string, to: string,
   const n = String(issue)
   const say = (text: string) => run(["issue", "comment", n, "-R", repo, "--body", text])
   if (to === "done") {
-    await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked"])
+    await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked,loop:review"])
     await run(["issue", "close", n, "-R", repo, "--comment", `${who}: done${note ? ` — ${note}` : ""}`])
     return
   }
   if (from === "done") await run(["issue", "reopen", n, "-R", repo])
   if (to === "doing") {
-    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:doing", "--remove-label", "loop:blocked"])
+    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:doing", "--remove-label", "loop:blocked,loop:review"])
     await say(from === "doing" ? `${who}: in progress${note ? ` — ${note}` : ""}` : `${who} started this.${note ? ` ${note}` : ""}`)
   }
   if (to === "blocked") {
-    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:blocked", "--remove-label", "loop:doing"])
+    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:blocked", "--remove-label", "loop:doing,loop:review"])
     await say(`${who}: blocked${note ? ` — ${note}` : ""}`)
   }
+  if (to === "review") {
+    await ensureLabel(repo, "loop:review", "1d76db")
+    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:review", "--remove-label", "loop:doing,loop:blocked"])
+    await say(`${who}: ready for review${note ? ` — ${note}` : ""}`)
+  }
   if (to === "todo") {
-    await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked"])
+    await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked,loop:review"])
     if (from !== "todo") await say(`${who} moved this back to the to-do list.`)
   }
 }
 
 // A team made after connecting has no label yet, and GitHub refuses an issue with a missing label: make each once.
 const made = new Set<string>()
-async function ensureLabel(repo: string, label: string) {
+async function ensureLabel(repo: string, label: string, color = "0e8a16") {
   if (made.has(`${repo} ${label}`)) return
-  await run(["label", "create", label, "--color", "0e8a16", "--force", "-R", repo])
+  await run(["label", "create", label, "--color", color, "--force", "-R", repo])
   made.add(`${repo} ${label}`)
 }
 
