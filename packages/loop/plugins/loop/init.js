@@ -26,9 +26,6 @@ const NAME = Object.freeze({ size: 13, weight: "semibold", color: "text-strong" 
 const TITLE = Object.freeze({ size: 18, weight: "semibold", color: "text-strong" });
 const CARD = Object.freeze({ w: 236, pad: 10, gap: 4, radius: 8, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer" });
 const ROW = Object.freeze({ w: "full", pad: 12, gap: 6, radius: 8, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer" });
-// Four ticket columns that fit Home's content width (about 740 points) with their gaps.
-const TASK_COL = 176;
-const STATUS_LABEL = Object.freeze({ todo: "To do", doing: "In progress", blocked: "Blocked", done: "Done" });
 const STATUS_FILL = Object.freeze({ todo: "text-weaker", doing: "status-warning", blocked: "status-danger", done: "status-success" });
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -61,6 +58,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const next = await fetchState();
             if (JSON.stringify(next) !== JSON.stringify(state)) set(next);
             loadRoles();
+            if (section === "dashboard" && !metrics) loadMetrics();
             await task.wait(POLL_SECONDS);
         }
     });
@@ -114,8 +112,6 @@ module.exports = plugin.defineWindow((ctx) => {
     let section = "dashboard";
     let openProject = "";
     let openTeam = "";
-    // The dashboard's scope: "" (all projects), "p:<project id>" or "t:<team id>".
-    let scope = "";
     let sessionFilter = "";
 
     function go(next, target) {
@@ -145,17 +141,12 @@ module.exports = plugin.defineWindow((ctx) => {
             const team = findTeam(openTeam);
             return { project: team ? team.projectId : "", team: openTeam };
         }
-        if (section === "dashboard" && scope.startsWith("p:")) return { project: scope.slice(2), team: "" };
-        if (section === "dashboard" && scope.startsWith("t:")) {
-            const team = findTeam(scope.slice(2));
-            return { project: team ? team.projectId : "", team: scope.slice(2) };
-        }
         return { project: "", team: "" };
     }
 
     function loadDetail() {
         if (state.kind !== "ready") return;
-        if (section === "sessions" || (section === "projects" && !openProject) || (section === "teams" && !openTeam)) return;
+        if (section === "sessions" || section === "dashboard" || (section === "projects" && !openProject) || (section === "teams" && !openTeam)) return;
         const base = state.base;
         const ids = scopeIds();
         const key = `${section}:${ids.project}:${ids.team}`;
@@ -754,6 +745,25 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     // ---- Home ----
+    const Menu = ctx.GetService("Menu");
+    const System = ctx.GetService("System");
+    const HEALTH = Object.freeze({
+        working: { label: "Working", variant: "success", fill: "status-success", icon: "status-active" },
+        "on track": { label: "On track", variant: "success", fill: "status-success", icon: "circle-check" },
+        attention: { label: "Needs attention", variant: "warning", fill: "status-warning", icon: "warning" },
+        blocked: { label: "Blocked", variant: "danger", fill: "status-danger", icon: "circle-exclamation" },
+        paused: { label: "Paused", variant: "neutral", fill: "text-weaker", icon: "stop" },
+        idle: { label: "Idle", variant: "subtle", fill: "text-weaker", icon: "clock" },
+    });
+    const ROLE_ICON = Object.freeze({ dev: "code", reviewer: "review", ci: "checklist", "quant-researcher": "flask", "quant-dev": "code-slash", trader: "window-analytics", "pnl-reporter": "file-document", devops: "server" });
+    const roleIcon = (role) => ROLE_ICON[role] || "cube";
+    const TICKET = Object.freeze({
+        doing: { label: "In progress", variant: "warning" },
+        blocked: { label: "Blocked", variant: "danger" },
+        todo: { label: "To do", variant: "subtle" },
+        done: { label: "Done", variant: "success" },
+    });
+
     function homeView(view) {
         if (state.kind !== "ready") return offlineView();
         const content =
@@ -761,148 +771,108 @@ module.exports = plugin.defineWindow((ctx) => {
             : section === "teams" ? (openTeam && findTeam(openTeam) ? teamPage(view, findTeam(openTeam)) : teamsList(view))
             : section === "sessions" ? sessionsList(view)
             : dashboard(view);
-        return ui.col({ w: "full", gap: 16, py: 12 }, [header(view), content]);
-    }
-
-    function header(view) {
-        const tab = (s) => ui.button({ key: `loop-tab-${s.id}`, text: s.label, size: "small", variant: section === s.id ? "neutral" : "ghost", onPress: view.Handler(() => go(s.id)) });
-        return ui.row({ gap: 10, align: "center" }, [
-            ui.text("Loop", TITLE),
-            ui.row({ gap: 4 }, SECTIONS.map(tab)),
-            ui.spacer(),
-            ui.text(`${allAgents().length} agents · ${state.data.running} running`, LABEL),
-            // Only a server started with a scheduler can switch it; it starts paused.
-            state.data.scheduler && state.data.scheduler.available
-                ? ui.switch({
-                      key: "loop-scheduler",
-                      label: state.data.scheduler.enabled ? "Scheduler on" : "Scheduler paused",
-                      checked: state.data.scheduler.enabled,
-                      onChange: view.Handler((event) => send("PUT", "/api/scheduler", { enabled: event.checked === true })),
-                  })
-                : ui.text("No scheduler on this Loop server", LABEL),
-        ]);
-    }
-
-    // A page title with a back link and actions on the right.
-    function pageTitle(view, back, title, subtitle, actions) {
-        return ui.col({ gap: 4 }, [
-            back ? ui.row({ gap: 0 }, [ui.button({ key: "loop-back", text: `‹ ${back.label}`, size: "small", variant: "ghost", onPress: view.Handler(back.go) }), ui.spacer()]) : null,
-            ui.row({ gap: 8, align: "center" }, [ui.text(title, { size: 16, weight: "semibold", color: "text-strong" }), ui.spacer(), ...actions]),
-            subtitle ? ui.text(subtitle, { size: 12, color: "text-weak", wrap: true, w: 720 }) : null,
-        ]);
+        return ui.col({ w: "full", gap: 16, py: 12 }, [content]);
     }
 
     const button = (view, key, text, onPress, variant) => ui.button({ key, text, size: "small", variant: variant || "outline", onPress: view.Handler(onPress) });
+    // A "⋯" button that opens a menu of `items` ({ id, title }) and runs `onPick` with the chosen id.
+    const moreButton = (view, key, items, onPick) =>
+        ui.button({ key, text: "⋯", size: "small", variant: "ghost", label: "More actions", onPress: view.Handler(() => task.spawn(async () => {
+            const picked = await Menu.OpenAsync({ anchorKey: key, items: items.filter(Boolean), align: "end" });
+            if (picked) onPick(picked);
+        })) });
     const money = (n) => "$" + (n >= 1 ? n.toFixed(2) : n.toFixed(4));
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const totalOf = (c) => c.todo + c.doing + c.blocked + c.done;
+    const healthBadge = (key, health) => ui.badge({ key, text: HEALTH[health].label, variant: HEALTH[health].variant, icon: HEALTH[health].icon });
+
+    // A page's top row: an optional back link, the title with a badge, and actions on the right (one primary, the rest in ⋯).
+    function pageHead(view, opts) {
+        return ui.col({ gap: 4 }, [
+            opts.back ? ui.row({ gap: 0 }, [ui.button({ key: "loop-back", text: `‹ ${opts.back.label}`, size: "small", variant: "ghost", onPress: view.Handler(opts.back.go) }), ui.spacer()]) : null,
+            ui.row({ gap: 8, align: "center" }, [
+                ui.text(opts.title, TITLE),
+                opts.badge || null,
+                ui.spacer(),
+                ...(opts.actions || []),
+            ]),
+            opts.subtitle ? ui.text(opts.subtitle, { size: 13, color: "text-weak", wrap: true, w: 720 }) : null,
+        ]);
+    }
+
+    function schedulerSwitch(view) {
+        return state.data.scheduler && state.data.scheduler.available
+            ? ui.switch({ key: "loop-scheduler", label: state.data.scheduler.enabled ? "Agents run on schedule" : "Schedules paused", checked: state.data.scheduler.enabled, onChange: view.Handler((event) => send("PUT", "/api/scheduler", { enabled: event.checked === true })) })
+            : ui.text("No scheduler on this Loop server", LABEL);
+    }
 
     // A bar split by ticket status, `width` points wide.
     function progressBar(counts, width) {
         const total = totalOf(counts);
-        if (!total) return ui.box({ w: width, h: 8, radius: 4, fill: "surface-2" });
+        if (!total) return ui.box({ w: width, h: 6, radius: 3, fill: "surface-2" });
         const parts = ["done", "doing", "blocked", "todo"].filter((s) => counts[s] > 0);
-        return ui.row({ w: width, h: 8, radius: 4, fill: "surface-2" }, parts.map((s) => ui.box({ key: s, w: Math.max(2, Math.round((width * counts[s]) / total)), h: 8, fill: STATUS_FILL[s] })));
-    }
-
-    const countsLine = (c) => `${c.done} of ${plural(totalOf(c), "ticket")} done · ${c.doing} in progress · ${c.blocked} blocked · ${c.todo} to do`;
-
-    function tile(label, value, note) {
-        return ui.col({ w: 150, pad: 10, gap: 2, radius: 8, fill: "surface-1", border: "border-weak" }, [
-            ui.text(label, LABEL),
-            ui.text(value, { size: 20, weight: "semibold", color: "text-strong" }),
-            note ? ui.text(note, SMALL) : null,
-        ]);
+        return ui.row({ w: width, h: 6, radius: 3, fill: "surface-2" }, parts.map((s) => ui.box({ key: s, w: Math.max(2, Math.round((width * counts[s]) / total)), h: 6, fill: STATUS_FILL[s] })));
     }
 
     function empty(text, action) {
         return ui.col({ gap: 8, py: 8 }, [ui.text(text, { size: 13, color: "text-weak", wrap: true, w: 640 }), action || null]);
     }
 
-    // ---- Dashboard: progress for the whole Loop, one project or one team. ----
-    function dashboard(view) {
-        if (!projects().length) return empty("Loop runs teams of AI agents on your projects. Start with a project: a git repository and the files that describe what it's for.", button(view, "loop-dash-new-project", "New project", openNewProject, "primary"));
-        const options = [{ value: "", label: "All projects" }, ...projects().flatMap((p) => [{ value: `p:${p.id}`, label: p.name }, ...p.teams.map((t) => ({ value: `t:${t.id}`, label: `${p.name} / ${t.name}` }))])];
-        const picker = ui.select({ key: "loop-scope", value: scope, options, onChange: view.Handler((event) => {
-            scope = event.value ?? "";
-            detail = null;
-            metrics = null;
-            loadDetail();
-            loadMetrics();
-            changed.Fire();
-        }) });
-        const d = detailFor();
-        const ids = scopeIds();
-        const content = !d || !d.progress ? ui.text("Loading progress…", LABEL) : ids.project ? scopedProgress(view, d, ids) : overview(view, d);
-        return ui.col({ gap: 14 }, [ui.row({ gap: 8, align: "center" }, [ui.text("Progress over the last 7 days for", LABEL), picker]), content, costs(view)]);
-    }
-
-    function overview(view, d) {
-        return ui.col({ gap: 8 }, d.progress.projects.map((p) => {
-            const c = p.progress.counts;
-            const finished = p.progress.finished.reduce((n, x) => n + x.done, 0);
-            return ui.col({ ...ROW, key: `ov-${p.id}`, onPress: view.Handler(() => { scope = `p:${p.id}`; go("dashboard"); }) }, [
-                ui.row({ gap: 8, align: "center" }, [ui.text(p.name, NAME), ui.text(`${finished} finished this week`, LABEL), ui.spacer(), ui.text(`${plural(p.teams.length, "team")} · ${plural(p.agents, "agent")} · ${p.running} running · ${money(p.cost)}`, LABEL)]),
-                progressBar(c, 600),
-                ui.text(countsLine(c), { size: 12, color: c.blocked ? "status-danger" : "text-weak" }),
-            ]);
-        }));
-    }
-
-    // Progress for one project, or one team in it: totals, blockers, teams and activity.
-    function scopedProgress(view, d, ids) {
-        const p = d.progress.projects[0];
-        if (!p) return ui.text("Not found", LABEL);
-        const c = ids.team ? (p.teams[0] ? p.teams[0].progress.counts : p.progress.counts) : p.progress.counts;
-        const finished = (ids.team && p.teams[0] ? p.teams[0].progress : p.progress).finished.reduce((n, x) => n + x.done, 0);
-        const cost = ids.team && p.teams[0] ? p.teams[0].cost : p.cost;
-        const tickets = d.board ? d.board.items.filter((i) => !ids.team || i.teamId === ids.team) : [];
-        const blocked = tickets.filter((i) => i.status === "blocked");
-        const events = d.board ? d.board.events.filter((e) => !ids.team || tickets.some((i) => i.id === e.itemId)) : [];
-        return ui.col({ gap: 14 }, [
-            ui.row({ gap: 8, wrap: true }, [
-                tile("Done", `${c.done} / ${totalOf(c)}`, totalOf(c) ? `${Math.round((100 * c.done) / totalOf(c))}% of the tickets` : "no tickets yet"),
-                tile("In progress", String(c.doing)),
-                tile("Blocked", String(c.blocked), c.blocked ? "needs you" : undefined),
-                tile("To do", String(c.todo)),
-                tile("Finished this week", String(finished)),
-                tile("Cost this week", money(cost), finished ? `${money(cost / finished)} per ticket` : undefined),
-            ]),
-            blocked.length ? ui.col({ gap: 4 }, [ui.text("BLOCKED", { size: 11, color: "status-danger" }), ...blocked.map((item) => ui.row({ key: `bl-${item.id}`, gap: 8, align: "center" }, [
-                ui.text(`${item.title}${item.result ? `: ${item.result}` : ""}`, { size: 12, color: "text-base", wrap: true, w: 540 }),
-                ui.text(item.agent, LABEL),
-                ui.spacer(),
-                button(view, `${item.id}-unblock`, "Back to do", () => send("PATCH", `/api/items/${item.id}`, { status: "todo" }), "ghost"),
-            ]))]) : null,
-            ids.team ? null : ui.col({ gap: 6 }, [ui.text("TEAMS", SMALL), ...p.teams.map((team) => teamProgressRow(view, team))]),
-            ui.col({ gap: 3 }, [ui.text("ACTIVITY", SMALL), ...(events.length ? events.slice(0, 20).map(activityRow) : [ui.text("Nothing yet.", LABEL)])]),
-        ]);
-    }
-
-    function teamProgressRow(view, team) {
-        return ui.row({ key: `tp-${team.id}`, gap: 10, align: "center", py: 2, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => go("teams", team.id)) }, [
-            ui.text(team.name, { w: 120, size: 13, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }),
-            progressBar(team.progress.counts, 220),
-            ui.text(`${team.progress.counts.done}/${totalOf(team.progress.counts)} done · ${plural(team.agents, "agent")}${team.active < team.agents ? ` (${team.agents - team.active} paused)` : ""} · ${team.running} running · ${money(team.cost)}`, LABEL),
-        ]);
-    }
-
-    function activityRow(event, n) {
-        const verb = event.note === "added" ? "added" : event.status === "done" ? "finished" : event.status === "blocked" ? "flagged a blocker on" : event.status === "doing" ? "started" : "moved back";
-        const note = event.note && event.note !== "added" ? ` — ${event.note}` : "";
-        return ui.row({ key: `ev-${n}`, gap: 8, align: "center" }, [
-            ui.box({ w: 6, h: 6, radius: 3, fill: event.note === "added" ? "text-weaker" : STATUS_FILL[event.status] }),
-            ui.text(ago(event.at), { w: 56, size: 11, color: "text-weaker" }),
-            ui.text(`${event.agent || "someone"} ${verb} ${event.title}${note}`, { size: 12, color: "text-base", wrap: true, maxLines: 2, truncate: true, w: 640 }),
-        ]);
-    }
-
     function ago(at) {
         const s = Math.max(0, Math.round((Date.now() - at) / 1000));
-        if (s < 60) return "now";
+        if (s < 60) return "just now";
         if (s < 3600) return `${Math.round(s / 60)}m ago`;
         if (s < 86400) return `${Math.round(s / 3600)}h ago`;
         return `${Math.round(s / 86400)}d ago`;
+    }
+
+    // ---- Team card: how the team is doing at a glance. ----
+    function teamCard(view, team) {
+        const st = team.status;
+        const h = HEALTH[st.health];
+        const agents = team.project.agents.filter((a) => a.teamId === team.id);
+        const roles = [...new Set(agents.map((a) => a.role))];
+        const news = st.blockedOn.length
+            ? ui.text(`Blocked on ${st.blockedOn[0].title}${st.blockedOn[0].why ? `: ${st.blockedOn[0].why}` : ""}`, { w: "full", size: 12, color: "status-danger", wrap: true, maxLines: 2, truncate: true })
+            : st.latest
+              ? ui.text(`${st.latest.text} · ${ago(st.latest.at)}`, { w: "full", size: 12, color: "text-weak", wrap: true, maxLines: 2, truncate: true })
+              : ui.text(agents.length ? "Nothing done yet." : "No agents yet.", { size: 12, color: "text-weaker" });
+        return ui.col({ key: `tc-${team.id}`, w: 236, radius: 10, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer", label: `Open team ${team.name}`, onPress: view.Handler(() => go("teams", team.id)) }, [
+            ui.box({ w: "full", h: 3, fill: h.fill }),
+            ui.col({ w: "full", px: 12, pt: 10, pb: 12, gap: 6 }, [
+                ui.row({ gap: 6, align: "center" }, [ui.text(team.name, { size: 14, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }), ui.spacer(), healthBadge(`tb-${team.id}`, st.health)]),
+                ui.text(team.project.name, SMALL),
+                ui.row({ gap: 8, align: "center", wrap: true }, roles.length ? roles.map((r) => ui.row({ key: r, gap: 3, align: "center" }, [ui.icon(roleIcon(r), { size: 13, color: "icon-weak" }), ui.text(`${agents.filter((a) => a.role === r).length} ${r}`, SMALL)])) : [ui.text("–", SMALL)]),
+                progressBar(st.tickets, 212),
+                ui.text(`${st.running ? `${st.running} running · ` : ""}${st.tickets.doing} in progress · ${st.tickets.todo} to do · ${st.doneThisWeek} done this week`, { size: 12, color: "text-weak", wrap: true }),
+                news,
+            ]),
+        ]);
+    }
+
+    const teamGrid = (view, teams) => ui.row({ gap: 10, wrap: true }, teams.map((t) => teamCard(view, t)));
+
+    // ---- Dashboard: every team's card, then what needs you, then costs. ----
+    function dashboard(view) {
+        if (!projects().length) return ui.col({ gap: 12 }, [pageHead(view, { title: "Dashboard", actions: [schedulerSwitch(view)] }), empty("Loop runs teams of AI agents on your projects. Start with a project: a folder your agents work in, best a git repository.", button(view, "loop-dash-new-project", "New project", openNewProject, "primary"))]);
+        const teams = allTeams();
+        const count = (h) => teams.filter((t) => t.status.health === h).length;
+        const summary = [`${plural(teams.length, "team")}`, `${allAgents().length} agents`, `${state.data.running} running`, count("blocked") ? `${count("blocked")} blocked` : null, count("attention") ? `${count("attention")} need attention` : null].filter(Boolean).join(" · ");
+        const needs = teams.flatMap((t) => t.status.blockedOn.map((b, n) => ({ key: `${t.id}-${n}`, team: t, ...b })));
+        return ui.col({ gap: 16 }, [
+            pageHead(view, { title: "Dashboard", subtitle: summary, actions: [schedulerSwitch(view)] }),
+            teams.length ? teamGrid(view, teams) : empty("No teams yet.", button(view, "loop-dash-new-team", "New team", () => openNewTeam(projects()[0].id), "primary")),
+            needs.length ? ui.col({ gap: 4 }, [
+                ui.text("NEEDS YOU", { size: 11, color: "status-danger" }),
+                ...needs.map((n) => ui.row({ key: `need-${n.key}`, gap: 8, align: "center", py: 3, px: 6, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => go("teams", n.team.id)) }, [
+                    ui.icon("circle-exclamation", { size: 14, color: "status-danger" }),
+                    ui.text(`${n.title}${n.why ? `: ${n.why}` : ""}`, { size: 12, color: "text-base", wrap: true, w: 560 }),
+                    ui.spacer(),
+                    ui.text(`${n.team.project.name} / ${n.team.name}`, SMALL),
+                ])),
+            ]) : null,
+            costs(view),
+        ]);
     }
 
     function costs(view) {
@@ -912,108 +882,141 @@ module.exports = plugin.defineWindow((ctx) => {
             metricsDays = Number(event.value) || 7;
             loadMetrics();
         }) });
-        const head = ui.row({ gap: 8, align: "center", pt: 8 }, [ui.text("RUNS, MODELS AND COST", SMALL), ui.spacer(), period]);
+        const head = ui.row({ gap: 8, align: "center", pt: 8 }, [ui.text("RUNS AND COST", SMALL), ui.spacer(), period]);
         if (!metrics) return ui.col({ gap: 8 }, [head, ui.text("Loading figures…", LABEL)]);
         const t = metrics.totals;
-        const COLS = [180, 50, 64, 54, 70, 110, 64];
+        const COLS = [200, 50, 64, 70, 110];
         const cell = (i, text, strong) => ui.text(text, { w: COLS[i], size: 12, color: strong ? "text-base" : "text-weak", noWrap: true, truncate: true });
-        const tableRow = (key, first, r) => ui.row({ key, gap: 8, py: 3, align: "center" }, [cell(0, first, true), cell(1, String(r.runs)), cell(2, rate(r)), cell(3, String(r.failed)), cell(4, money(r.cost)), cell(5, `${compact(r.tokensIn)} / ${compact(r.tokensOut)}`), cell(6, r.avgSeconds == null ? "–" : `${r.avgSeconds}s`)]);
-        const table = (title, firstLabel, rows) => ui.col({ gap: 2 }, [ui.text(title, { size: 11, color: "text-weaker", pt: 6 }), ui.row({ gap: 8, py: 2 }, [firstLabel, "Runs", "Success", "Failed", "Cost", "Tokens in/out", "Avg time"].map((h, i) => cell(i, h))), ...rows]);
-        return ui.col({ gap: 8 }, [
+        const tableRow = (key, first, r) => ui.row({ key, gap: 8, py: 3, align: "center" }, [cell(0, first, true), cell(1, String(r.runs)), cell(2, rate(r)), cell(3, money(r.cost)), cell(4, `${compact(r.tokensIn)} / ${compact(r.tokensOut)}`)]);
+        return ui.col({ gap: 6 }, [
             head,
-            ui.text(`${t.runs} runs · ${rate(t)} succeeded · ${money(t.cost)} · ${compact(t.tokensIn)} tokens in, ${compact(t.tokensOut)} out · ${t.failed} failed, ${t.stopped} stopped`, LABEL),
-            table("BY AGENT", "Agent", metrics.agents.map((a) => tableRow(`m-a-${a.id}`, `${a.name} · ${a.role}`, a))),
-            table("BY MODEL", "Model", metrics.models.map((m) => tableRow(`m-m-${m.model}`, m.model, m))),
+            ui.text(`${t.runs} runs · ${rate(t)} succeeded · ${money(t.cost)} · ${t.failed} failed`, LABEL),
+            ui.row({ gap: 8, py: 2 }, ["Model", "Runs", "Success", "Cost", "Tokens in/out"].map((h, i) => cell(i, h))),
+            ...metrics.models.map((m) => tableRow(`m-m-${m.model}`, m.model, m)),
+        ]);
+    }
+
+    // ---- Ticket list: open tickets first, then the latest done. ----
+    function ticketList(view, project, items, teamId) {
+        if (!items.length) return empty("No tickets yet. Add the work you want done; agents take tickets in order.", button(view, `${teamId || project.id}-add-tickets-empty`, "Add tickets", () => openAddTasks(project.id, teamId)));
+        const order = { doing: 0, blocked: 1, todo: 2 };
+        const open = items.filter((i) => i.status !== "done").toSorted((a, b) => order[a.status] - order[b.status] || a.priority - b.priority);
+        const done = items.filter((i) => i.status === "done").toSorted((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
+        const teams = new Map(project.teams.map((t) => [t.id, t.name]));
+        const row = (item) => ui.row({ key: `tk-${item.id}`, gap: 8, align: "center", py: 5, px: 6, radius: 6, hover: "surface-hover" }, [
+            ui.badge({ key: `tkb-${item.id}`, text: TICKET[item.status].label, variant: TICKET[item.status].variant }),
+            ui.col({ w: 430, gap: 1 }, [
+                ui.text(item.title, { size: 13, color: item.status === "done" ? "text-weak" : "text-strong", noWrap: true, truncate: true, w: 430 }),
+                item.result ? ui.text(item.result, { size: 11, color: item.status === "blocked" ? "status-danger" : "text-weaker", noWrap: true, truncate: true, w: 430 }) : null,
+            ]),
+            ui.text(item.agent || (item.teamId ? teams.get(item.teamId) : "any team") || "", { w: 130, size: 11, color: "text-weaker", noWrap: true, truncate: true }),
+            item.issue ? ui.row({ gap: 3, align: "center" }, [ui.icon("github", { size: 12, color: "icon-weak" }), ui.text(`#${item.issue}`, SMALL)]) : null,
+            ui.spacer(),
+            moreButton(view, `tkm-${item.id}`, [
+                item.status !== "done" ? { id: "done", title: "Mark done" } : { id: "todo", title: "Reopen" },
+                item.status === "doing" || item.status === "blocked" ? { id: "todo", title: "Back to to-do" } : null,
+                item.agentId ? { id: "open", title: "Open the agent's session" } : null,
+                item.url ? { id: "github", title: "Open on GitHub" } : null,
+                item.status === "todo" ? { id: "delete", title: "Delete" } : null,
+            ], (id) => {
+                if (id === "done" || id === "todo") send("PATCH", `/api/items/${item.id}`, { status: id });
+                if (id === "open") openAgentId(item.agentId);
+                if (id === "github") System.OpenExternal(item.url);
+                if (id === "delete") send("DELETE", `/api/items/${item.id}`);
+            }),
+        ]);
+        return ui.col({ gap: 1 }, [
+            ...open.map(row),
+            done.length ? ui.text(`DONE · ${done.length}`, { size: 11, color: "text-weaker", pt: 8, pb: 2 }) : null,
+            ...done.slice(0, 5).map(row),
+            done.length > 5 ? ui.text(`and ${done.length - 5} more done`, { size: 11, color: "text-weaker", px: 6 }) : null,
         ]);
     }
 
     // ---- Projects ----
     function projectsList(view) {
-        return ui.col({ gap: 10 }, [
-            pageTitle(view, null, "Projects", "A project is a folder your agents work in, best a git repository, with the files that describe its purpose and design, and its tickets.", [button(view, "loop-new-project", "New project", openNewProject, "primary")]),
-            ...(projects().length ? [] : [empty("No projects yet. A project is a folder your agents work in, best a git repository.", button(view, "loop-first-project", "New project", openNewProject, "primary"))]),
-            ...projects().map((p) => ui.col({ ...ROW, key: `pr-${p.id}`, onPress: view.Handler(() => go("projects", p.id)) }, [
-                ui.row({ gap: 8, align: "center" }, [ui.text(p.name, NAME), ui.text(p.repo, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 380 }), ui.spacer(), ui.text(`${plural(p.teams.length, "team")} · ${plural(p.agents.length, "agent")}`, LABEL)]),
-                ui.text(p.description || "No description yet: edit the project to say what it is.", { size: 12, color: p.description ? "text-base" : "text-weaker", wrap: true, maxLines: 2, truncate: true, w: 700 }),
-                ui.row({ gap: 10, align: "center" }, [progressBar(p.board, 240), ui.text(countsLine(p.board), LABEL)]),
-            ])),
+        return ui.col({ gap: 12 }, [
+            pageHead(view, { title: "Projects", subtitle: "A project is a folder your agents work in, best a git repository.", actions: [button(view, "loop-new-project", "New project", openNewProject, "primary")] }),
+            ...(projects().length ? projects().map((p) => ui.col({ ...ROW, key: `pr-${p.id}`, onPress: view.Handler(() => go("projects", p.id)) }, [
+                ui.row({ gap: 8, align: "center" }, [
+                    ui.icon(p.git ? "branch" : "folder", { size: 14, color: "icon-weak" }),
+                    ui.text(p.name, NAME),
+                    p.github ? ui.row({ gap: 3, align: "center" }, [ui.icon("github", { size: 12, color: "icon-weak" }), ui.text(p.github, SMALL)]) : null,
+                    ui.spacer(),
+                    ui.text(`${plural(p.teams.length, "team")} · ${plural(p.agents.length, "agent")}`, LABEL),
+                ]),
+                ui.text(p.description || "No description yet.", { size: 12, color: p.description ? "text-base" : "text-weaker", wrap: true, maxLines: 2, truncate: true, w: 700 }),
+                ui.row({ gap: 10, align: "center" }, [progressBar(p.board, 240), ui.text(`${p.board.done} of ${plural(totalOf(p.board), "ticket")} done${p.board.blocked ? ` · ${p.board.blocked} blocked` : ""}`, LABEL)]),
+            ])) : [empty("No projects yet.", button(view, "loop-first-project", "New project", openNewProject, "primary"))]),
         ]);
     }
 
     function projectPage(view, project) {
         const d = detailFor();
-        const files = project.contextFiles.length ? project.contextFiles.join(", ") : "none yet";
+        const teams = allTeams().filter((t) => t.projectId === project.id);
+        const githubLine = project.github
+            ? ui.row({ gap: 6, align: "center" }, [ui.icon("github", { size: 14, color: "icon-base" }), ui.text(`Tickets are GitHub issues labeled "loop" in ${project.github}.`, LABEL)])
+            : project.githubRemote
+              ? ui.row({ gap: 8, align: "center", pad: 10, radius: 8, fill: "surface-1", border: "border-weak" }, [
+                    ui.icon("github", { size: 14, color: "icon-base" }),
+                    ui.text(`Tickets are kept in Loop. Make them GitHub issues in ${project.githubRemote}?`, { size: 12, color: "text-base", wrap: true, w: 500 }),
+                    ui.spacer(),
+                    button(view, `${project.id}-github`, "Use GitHub issues", () => connectGitHub(project)),
+                ])
+              : null;
         return ui.col({ gap: 14 }, [
-            pageTitle(view, { label: "Projects", go: () => go("projects") }, project.name, project.description || "No description yet.", [
-                button(view, `${project.id}-edit`, "Edit", () => openEditProject(project), "ghost"),
-                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This stops its agents' runs and deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tickets from Loop. The folder, and any branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
-                button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "outline"),
-                button(view, `${project.id}-new-team`, "New team", () => openNewTeam(project.id), "primary"),
-            ]),
-            ui.text(`${project.git ? `Git repository ${project.repo} · base branch ${project.baseBranch}` : `Folder ${project.repo} (not a git repository: agents share it, without branches of their own)`} · default model ${project.defaultModel || "OpenCode's default"} · purpose and design files: ${files}`, { size: 11, color: "text-weaker", wrap: true, w: 720 }),
+            pageHead(view, {
+                back: { label: "Projects", go: () => go("projects") },
+                title: project.name,
+                subtitle: project.description || "No description yet: use ⋯ › Edit project to say what it is.",
+                actions: [
+                    button(view, `${project.id}-new-team`, "New team", () => openNewTeam(project.id), "primary"),
+                    moreButton(view, `${project.id}-more`, [
+                        { id: "edit", title: "Edit project" },
+                        { id: "tickets", title: "Add tickets" },
+                        project.github ? { id: "unlink", title: "Stop using GitHub issues" } : null,
+                        { id: "delete", title: "Delete project" },
+                    ], (id) => {
+                        if (id === "edit") openEditProject(project);
+                        if (id === "tickets") openAddTasks(project.id);
+                        if (id === "unlink") send("POST", `/api/projects/${project.id}/github`, { enabled: false });
+                        if (id === "delete") askConfirm(`Delete ${project.name}?`, `This stops its agents' runs and deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and tickets from Loop. The folder, its branches${project.github ? " and its GitHub issues" : ""} stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects"));
+                    }),
+                ],
+            }),
+            ui.text(`${project.git ? `${project.repo} · branch ${project.baseBranch}` : `${project.repo} · not a git repository: agents share the folder`} · ${project.defaultModel || "OpenCode's default model"}${project.contextFiles.length ? ` · reads ${project.contextFiles.join(", ")}` : ""}`, { size: 11, color: "text-weaker", wrap: true, w: 720 }),
+            project.missingFiles && project.missingFiles.length ? ui.text(`Nothing in the folder matches ${project.missingFiles.join(", ")} yet; agents are told so.`, { size: 12, color: "status-warning", wrap: true, w: 720 }) : null,
+            githubLine,
+            ui.col({ gap: 8 }, [ui.text("TEAMS", SMALL), teams.length ? teamGrid(view, teams) : empty("No teams yet.", button(view, `${project.id}-new-team-empty`, "New team", () => openNewTeam(project.id)))]),
             ui.col({ gap: 6 }, [
-                ui.text("TEAMS", SMALL),
-                ...(project.teams.length ? project.teams.map((team) => {
-                    const agents = project.agents.filter((a) => a.teamId === team.id);
-                    return ui.row({ key: `pt-${team.id}`, gap: 10, align: "center", py: 3, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => go("teams", team.id)) }, [
-                        ui.text(team.name, { w: 120, size: 13, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }),
-                        progressBar(team.board, 200),
-                        ui.text(`${team.board.done}/${totalOf(team.board)} done · ${plural(agents.length, "agent")}${team.mission ? ` · ${team.mission}` : ""}`, { size: 12, color: "text-weak", noWrap: true, truncate: true, w: 380 }),
-                    ]);
-                }) : [ui.text("No teams yet.", LABEL)]),
-            ]),
-            ui.col({ gap: 6 }, [
-                ui.row({ gap: 8, align: "center" }, [ui.text("TICKETS", SMALL), ui.text(countsLine(project.board), LABEL)]),
-                d && d.board ? taskColumns(view, project, d.board.items) : ui.text("Loading tickets…", LABEL),
+                ui.row({ gap: 8, align: "center" }, [ui.text("TICKETS", SMALL), ui.spacer(), button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "ghost")]),
+                d && d.board ? ticketList(view, project, d.board.items) : ui.text("Loading tickets…", LABEL),
             ]),
         ]);
     }
 
-    function taskColumns(view, project, items) {
-        if (!items.length) return empty("No tickets yet. Add the work you want done, one ticket per line; agents take them in order.", button(view, `${project.id}-add-tickets-empty`, "Add tickets", () => openAddTasks(project.id)));
-        const teams = new Map(project.teams.map((t) => [t.id, t.name]));
-        const column = (status) => {
-            const list = items.filter((i) => i.status === status);
-            const shown = status === "done" ? list.toSorted((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)).slice(0, 30) : list;
-            return ui.col({ key: `col-${status}`, w: TASK_COL, gap: 6 }, [
-                ui.row({ gap: 6, align: "center" }, [ui.box({ w: 8, h: 8, radius: 4, fill: STATUS_FILL[status] }), ui.text(`${STATUS_LABEL[status]} · ${list.length}`, { size: 12, weight: "semibold", color: "text-strong" })]),
-                ...shown.map((item) => taskCard(view, item, teams)),
-            ]);
-        };
-        return ui.row({ gap: 10, align: "start" }, ["doing", "blocked", "todo", "done"].map(column));
-    }
-
-    function taskCard(view, item, teams) {
-        const action = (id, label, json) => button(view, `${item.id}-${id}`, label, () => send("PATCH", `/api/items/${item.id}`, json), "ghost");
-        return ui.col({ key: item.id, w: TASK_COL, pad: 8, gap: 3, radius: 8, fill: "surface-1", border: "border-weak" }, [
-            ui.text(item.title, { w: "full", size: 13, color: "text-strong", wrap: true, maxLines: 3, truncate: true }),
-            ui.text([item.teamId ? teams.get(item.teamId) : "any team", item.agent].filter(Boolean).join(" · "), { w: "full", size: 11, color: "text-weaker", noWrap: true, truncate: true }),
-            item.result ? ui.text(item.result, { w: "full", size: 12, color: item.status === "blocked" ? "status-danger" : "text-weak", wrap: true, maxLines: 3, truncate: true }) : null,
-            ui.row({ gap: 2, wrap: true }, [
-                item.status === "done" ? action("reopen", "Reopen", { status: "todo" }) : null,
-                item.status === "blocked" || item.status === "doing" ? action("todo", "Back to do", { status: "todo" }) : null,
-                item.status !== "done" ? action("done", "Done", { status: "done" }) : null,
-                item.status === "todo" ? button(view, `${item.id}-delete`, "Delete", () => send("DELETE", `/api/items/${item.id}`), "ghost") : null,
-                item.agentId ? button(view, `${item.id}-open`, "Open", () => openAgentId(item.agentId), "ghost") : null,
-            ]),
-        ]);
+    // Connecting posts to GitHub as the account gh is signed in with, so say so first.
+    function connectGitHub(project) {
+        if (state.kind !== "ready") return;
+        const base = state.base;
+        task.spawn(async () => {
+            const res = await Http.FetchAsync({ url: `${base}/api/projects/${project.id}/github`, timeout: 30 }).catch(() => null);
+            const info = res && res.ok ? res.json ?? JSON.parse(res.text) : {};
+            askConfirm(
+                `Use GitHub issues for ${project.name}?`,
+                `Loop will create the labels loop, loop:doing, loop:blocked and team labels in ${project.githubRemote}, import its issues labeled "loop", and file this project's tickets there. Agents' notes become issue comments, posted as ${info.account ? `@${info.account}` : "the account gh is signed in with"}; anyone who can see the repository can read them.`,
+                "Use GitHub issues",
+                () => send("POST", `/api/projects/${project.id}/github`, { enabled: true }),
+            );
+        });
     }
 
     // ---- Teams ----
     function teamsList(view) {
         const teams = allTeams();
-        return ui.col({ gap: 10 }, [
-            pageTitle(view, null, "Teams", "A team is a group of agents with a shared mission, working on one project's tickets. Leads and reviewers plan; the others take tickets one at a time.", [button(view, "loop-new-team", "New team", () => openNewTeam(projects()[0] && projects()[0].id), "primary")]),
-            ...(teams.length ? teams.map((team) => {
-                const agents = team.project.agents.filter((a) => a.teamId === team.id);
-                const paused = agents.length > 0 && agents.every((a) => !a.enabled);
-                const running = agents.filter((a) => a.running).length;
-                return ui.col({ ...ROW, key: `tl-${team.id}`, onPress: view.Handler(() => go("teams", team.id)) }, [
-                    ui.row({ gap: 8, align: "center" }, [ui.text(teamLabel(team), NAME), ui.spacer(), ui.text(`${plural(agents.length, "agent")} · ${running} running${paused ? " · paused" : ""}`, LABEL)]),
-                    team.mission ? ui.text(team.mission, { size: 12, color: "text-base", wrap: true, maxLines: 2, truncate: true, w: 700 }) : null,
-                    ui.row({ gap: 10, align: "center" }, [progressBar(team.board, 240), ui.text(countsLine(team.board), LABEL)]),
-                ]);
-            }) : [empty("No teams yet.")]),
+        return ui.col({ gap: 12 }, [
+            pageHead(view, { title: "Teams", subtitle: "A team is a group of agents with a shared mission, working on one project's tickets.", actions: [button(view, "loop-new-team", "New team", () => openNewTeam(projects()[0] && projects()[0].id), "primary")] }),
+            teams.length ? teamGrid(view, teams) : empty("No teams yet."),
         ]);
     }
 
@@ -1022,69 +1025,99 @@ module.exports = plugin.defineWindow((ctx) => {
         const agents = project.agents.filter((a) => a.teamId === team.id);
         const paused = agents.length > 0 && agents.every((a) => !a.enabled);
         const d = detailFor();
-        const tickets = d && d.board ? d.board.items.filter((i) => i.teamId === team.id) : null;
+        const tickets = d && d.board ? d.board.items.filter((i) => i.teamId === team.id || (!i.teamId && agents.some((a) => a.id === i.agentId))) : null;
         return ui.col({ gap: 14 }, [
-            pageTitle(view, { label: "Teams", go: () => go("teams") }, teamLabel(team), team.mission || "No mission yet: edit the team to give its agents one.", [
-                button(view, `${team.id}-edit`, "Edit", () => openEditTeam(team), "ghost"),
-                project.teams.length > 1 ? button(view, `${team.id}-delete`, "Delete", () => askConfirm(`Delete team ${team.name}?`, `This stops its agents' runs and deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams")), "ghost") : null,
-                agents.length ? button(view, `${team.id}-pause`, paused ? "Resume team" : "Pause team", () => post(`/api/teams/${team.id}/${paused ? "resume" : "pause"}`), "ghost") : null,
-                button(view, `${team.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id, team.id), "outline"),
-                button(view, `${team.id}-add-agents`, "Add agents", () => openAddAgents(team), "primary"),
-            ]),
-            ui.row({ gap: 8, align: "center" }, [ui.text(`In project ${project.name}`, LABEL), button(view, `${team.id}-project`, "Open project", () => go("projects", project.id), "ghost")]),
-            ui.row({ gap: 10, align: "center" }, [progressBar(team.board, 260), ui.text(countsLine(team.board), LABEL)]),
-            ui.col({ gap: 6 }, [ui.text("AGENTS", SMALL), agents.length ? ui.row({ gap: 8, wrap: true }, agents.map((agent) => agentCard(view, agent))) : empty("No agents yet.", button(view, `${team.id}-add-agents-empty`, "Add agents", () => openAddAgents(team)))]),
-            ui.col({ gap: 6 }, [ui.text("TEAM TICKETS", SMALL), tickets ? (tickets.length ? taskColumns(view, project, tickets) : empty("No tickets for this team yet. Its agents also take tickets meant for any team.", button(view, `${team.id}-add-tickets-empty`, "Add tickets", () => openAddTasks(project.id, team.id)))) : ui.text("Loading tickets…", LABEL)]),
+            pageHead(view, {
+                back: { label: "Teams", go: () => go("teams") },
+                title: teamLabel(team),
+                badge: healthBadge(`th-${team.id}`, team.status.health),
+                subtitle: team.mission || "No mission yet: use ⋯ › Edit team to give its agents one.",
+                actions: [
+                    button(view, `${team.id}-add-agents`, "Add agents", () => openAddAgents(team), "primary"),
+                    moreButton(view, `${team.id}-more`, [
+                        { id: "tickets", title: "Add tickets" },
+                        { id: "edit", title: "Edit team" },
+                        agents.length ? { id: "pause", title: paused ? "Resume team" : "Pause team" } : null,
+                        { id: "project", title: `Open project ${project.name}` },
+                        project.teams.length > 1 ? { id: "delete", title: "Delete team" } : null,
+                    ], (id) => {
+                        if (id === "tickets") openAddTasks(project.id, team.id);
+                        if (id === "edit") openEditTeam(team);
+                        if (id === "pause") post(`/api/teams/${team.id}/${paused ? "resume" : "pause"}`);
+                        if (id === "project") go("projects", project.id);
+                        if (id === "delete") askConfirm(`Delete team ${team.name}?`, `This stops its agents' runs and deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams"));
+                    }),
+                ],
+            }),
+            ui.row({ gap: 10, align: "center" }, [progressBar(team.status.tickets, 260), ui.text(`${team.status.tickets.done} of ${plural(totalOf(team.status.tickets), "ticket")} done · ${team.status.doneThisWeek} this week`, LABEL)]),
+            ui.col({ gap: 8 }, [ui.text("AGENTS", SMALL), agents.length ? ui.row({ gap: 8, wrap: true }, agents.map((agent) => agentCard(view, agent))) : empty("No agents yet.", button(view, `${team.id}-add-agents-empty`, "Add agents", () => openAddAgents(team)))]),
+            ui.col({ gap: 6 }, [ui.text("TICKETS", SMALL), tickets ? ticketList(view, project, tickets, team.id) : ui.text("Loading tickets…", LABEL)]),
         ]);
     }
 
+    // ---- Agent card: its role, state and current work; the card opens its session, ⋯ has the rest. ----
+    const AGENT = Object.freeze({
+        running: { label: "Working", variant: "warning" },
+        failed: { label: "Failed", variant: "danger" },
+        paused: { label: "Paused", variant: "neutral" },
+        stopped: { label: "Stopped", variant: "neutral" },
+        done: { label: "Idle", variant: "subtle" },
+        idle: { label: "New", variant: "subtle" },
+    });
+
     function agentCard(view, agent) {
         const status = agentStatus(agent);
-        return ui.col(CARD, { key: agent.id, label: `Open ${agent.name}'s session`, onPress: view.Handler(() => openAgent(agent)) }, [
+        const a = AGENT[status] || AGENT.idle;
+        return ui.col({ ...CARD, key: agent.id, label: `Open ${agent.name}'s session`, onPress: view.Handler(() => openAgent(agent)) }, [
             ui.row({ gap: 6, align: "center" }, [
-                ui.box({ w: 8, h: 8, radius: 4, fill: statusColor(status) }),
-                ui.text(agent.name, NAME),
-                ui.text(agent.shortID, LABEL),
+                ui.icon(roleIcon(agent.role), { size: 14, color: "icon-base" }),
+                ui.text(agent.name, { ...NAME, noWrap: true, truncate: true }),
                 ui.spacer(),
-                ui.text(schedule(agent), LABEL),
+                ui.badge({ key: `ab-${agent.id}`, text: a.label, variant: a.variant }),
             ]),
-            ui.text(`${agent.role} · ${agent.itemMode === "plan" ? "plans tickets" : "takes tickets"} · ${agent.model || "project default model"}`, LABEL, { w: "full", noWrap: true, truncate: true }),
-            ui.text(agent.workingOn ? `▸ ${agent.workingOn}` : status, { w: "full", size: 12, color: agent.workingOn ? "text-base" : "text-weak", wrap: true, maxLines: 2, truncate: true }),
-            ui.row({ gap: 6, pt: 4 }, [
-                agent.running
-                    ? button(view, `${agent.id}:stop`, "Stop", () => post(`/api/agents/${agent.id}/stop`), "danger")
-                    : button(view, `${agent.id}:run`, "Run now", () => post(`/api/agents/${agent.id}/run`)),
-                button(view, `${agent.id}:settings`, "Settings", () => openAgentSettings(agent), "ghost"),
-                button(view, `${agent.id}:delete`, "Delete", () => askConfirm(`Delete ${agent.name}?`, "This stops its run, if one is in progress. Its ticket goes back to the to-do list; its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`)), "ghost"),
+            ui.text(agent.workingOn || (agent.lastRun ? `Last run ${ago(agent.lastRun.startedAt)}` : "Hasn't run yet"), { w: "full", size: 12, color: agent.workingOn ? "text-base" : "text-weak", wrap: true, maxLines: 2, truncate: true }),
+            ui.row({ gap: 6, align: "center", pt: 2 }, [
+                ui.text(`${agent.shortID} · ${schedule(agent)} · ${(agent.model || "default model").split("/").pop()}`, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 170 }),
+                ui.spacer(),
+                moreButton(view, `${agent.id}:more`, [
+                    agent.running ? { id: "stop", title: "Stop the run" } : { id: "run", title: "Run now" },
+                    { id: "open", title: "Open session" },
+                    { id: "settings", title: "Settings" },
+                    { id: "delete", title: "Delete agent" },
+                ], (id) => {
+                    if (id === "run") post(`/api/agents/${agent.id}/run`);
+                    if (id === "stop") post(`/api/agents/${agent.id}/stop`);
+                    if (id === "open") openAgent(agent);
+                    if (id === "settings") openAgentSettings(agent);
+                    if (id === "delete") askConfirm(`Delete ${agent.name}?`, "This stops its run, if one is in progress. Its ticket goes back to the to-do list; its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`));
+                }),
             ]),
         ]);
     }
 
     const agentStatus = (agent) => (agent.running ? "running" : !agent.enabled ? "paused" : agent.lastRun ? agent.lastRun.status : "idle");
-    const schedule = (agent) => (agent.intervalMinutes ? `every ${agent.intervalMinutes}m` : agent.triggerAfter.length ? "on trigger" : "manual");
+    const schedule = (agent) => (agent.intervalMinutes ? `every ${agent.intervalMinutes >= 60 && agent.intervalMinutes % 60 === 0 ? `${agent.intervalMinutes / 60}h` : `${agent.intervalMinutes}m`}` : agent.triggerAfter.length ? "on trigger" : "manual");
 
     // ---- Sessions: every agent's OpenCode session, newest activity first. ----
     function sessionsList(view) {
         const teams = new Map(allTeams().map((t) => [t.id, t]));
-        const options = [{ value: "", label: "All" }, ...projects().flatMap((p) => [{ value: `p:${p.id}`, label: p.name }, ...p.teams.map((t) => ({ value: `t:${t.id}`, label: `${p.name} / ${t.name}` }))])];
+        const options = [{ value: "", label: "All teams" }, ...allTeams().map((t) => ({ value: `t:${t.id}`, label: teamLabel(t) }))];
         const agents = allAgents()
-            .filter((a) => !sessionFilter || (sessionFilter.startsWith("p:") ? a.projectId === sessionFilter.slice(2) : a.teamId === sessionFilter.slice(2)))
+            .filter((a) => !sessionFilter || a.teamId === sessionFilter.slice(2))
             .toSorted((a, b) => Number(b.running) - Number(a.running) || (b.lastRun ? b.lastRun.startedAt : 0) - (a.lastRun ? a.lastRun.startedAt : 0));
-        const COLS = [180, 160, 70, 250, 70];
         return ui.col({ gap: 8 }, [
-            pageTitle(view, null, "Sessions", "Each agent has one OpenCode session that it keeps across runs. Open one to read the conversation and steer the agent.", [
-                ui.select({ key: "loop-session-filter", value: sessionFilter, options, onChange: view.Handler((event) => { sessionFilter = event.value ?? ""; changed.Fire(); }) }),
-            ]),
-            ui.row({ gap: 8, py: 2 }, ["Agent", "Team", "Status", "Working on", "Last run"].map((h, i) => ui.text(h, { w: COLS[i], size: 11, color: "text-weaker" }))),
+            pageHead(view, { title: "Sessions", subtitle: "Each agent keeps one OpenCode session across its runs. Open one to read the conversation and steer the agent.", actions: [ui.select({ key: "loop-session-filter", value: sessionFilter, options, onChange: view.Handler((event) => { sessionFilter = event.value ?? ""; changed.Fire(); }) })] }),
             ...(agents.length ? agents.map((agent) => {
                 const team = teams.get(agent.teamId);
-                const status = agentStatus(agent);
-                return ui.row({ key: `s-${agent.id}`, gap: 8, py: 5, px: 4, align: "center", radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => openAgent(agent)) }, [
-                    ui.row({ w: COLS[0], gap: 6, align: "center" }, [ui.box({ w: 6, h: 6, radius: 3, fill: statusColor(status) }), ui.text(agent.name, { size: 12, color: "text-strong", noWrap: true, truncate: true }), ui.text(agent.shortID, SMALL)]),
-                    ui.text(team ? teamLabel(team) : "", { w: COLS[1], size: 12, color: "text-weak", noWrap: true, truncate: true }),
-                    ui.text(status, { w: COLS[2], size: 12, color: "text-weak" }),
-                    ui.text(agent.workingOn || "–", { w: COLS[3], size: 12, color: "text-base", noWrap: true, truncate: true }),
-                    ui.text(agent.lastRun ? ago(agent.lastRun.startedAt) : "never", { w: COLS[4], size: 12, color: "text-weak" }),
+                const a = AGENT[agentStatus(agent)] || AGENT.idle;
+                return ui.row({ key: `s-${agent.id}`, gap: 8, py: 6, px: 6, align: "center", radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => openAgent(agent)) }, [
+                    ui.icon(roleIcon(agent.role), { size: 14, color: "icon-weak" }),
+                    ui.text(agent.name, { w: 150, size: 13, color: "text-strong", noWrap: true, truncate: true }),
+                    ui.badge({ key: `sb-${agent.id}`, text: a.label, variant: a.variant }),
+                    ui.text(agent.workingOn || "–", { w: 300, size: 12, color: "text-base", noWrap: true, truncate: true }),
+                    ui.spacer(),
+                    ui.text(team ? teamLabel(team) : "", { size: 11, color: "text-weaker", noWrap: true }),
+                    ui.text(agent.lastRun ? ago(agent.lastRun.startedAt) : "never", { w: 64, size: 11, color: "text-weaker" }),
                 ]);
             }) : [empty("No agent sessions yet. Create a team to start some.")]),
         ]);
