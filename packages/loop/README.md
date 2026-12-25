@@ -1,6 +1,6 @@
 # Loop
 
-Run teams of role-based OpenCode agents on a project's board. Each agent has a role file, a task, inputs, an output file, an interval, a model, and its own git worktree. See [DESIGN.md](DESIGN.md) for how it works.
+Run teams of role-based OpenCode agents on a project's tickets. Each agent has a role file, a task, inputs, an output file, an interval, a model, and its own git worktree. See [DESIGN.md](DESIGN.md) for how it works.
 
 ## Requirements
 
@@ -19,7 +19,7 @@ Click an agent's card to open its conversation in OpenCode's conversation view a
 
 ## Quick start
 
-A **project** is what you build: a repository, a description and its purpose and design files. A **team** is who builds it: agents with roles and a mission. **Tasks** are the project's pre-defined work, which agents take, finish, block on and propose. (`momentum` below is just an example project name.)
+A **project** is what you build: a repository, a description and its purpose and design files. A **team** is who builds it: agents with roles and a mission. **Tickets** are the project's pre-defined work, which agents take, finish, block on and propose. (`momentum` below is just an example project name.)
 
 ```bash
 cd packages/loop
@@ -29,20 +29,20 @@ node src/cli.ts project create momentum --repo ~/code/momentum --description "A 
   --context docs/vision.md,docs/architecture.md --model github-copilot/claude-sonnet-5.5
 
 # 2. Launch a team: one lead every hour, twenty quant developers every 30 minutes, and the work they start with
-#    (work.txt: one item per line, "title :: detail").
+#    (work.txt: one ticket per line, "title :: detail").
 node src/cli.ts team create momentum research --mission "Find signals worth trading" \
   --member lead:1:60 --member quant-dev:20:30 --items work.txt
 
-# 3. Add more tasks at any time, and see where things stand.
-node src/cli.ts item add momentum "Risk report :: daily drawdown and exposure" --team research
-node src/cli.ts board momentum
+# 3. Add more tickets at any time, and see where things stand.
+node src/cli.ts ticket add momentum "Risk report :: daily drawdown and exposure" --team research
+node src/cli.ts tickets momentum
 
 # 4. Start the server and the web UI at http://127.0.0.1:7420 (or use the desktop app above),
 #    then turn the scheduler on with the switch in the header.
 node src/cli.ts serve
 ```
 
-Leads, reviewers and read-only roles (CEO, CTO, PM...) plan: they read the board and propose items. Everyone else takes the next open item for their team on each run and reports it done, in progress or blocked. The desktop app has four sections, on Home and in the sidebar: Dashboard (progress for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation).
+Leads, reviewers and read-only roles (CEO, CTO, PM...) plan: they read the tickets and propose new ones. Everyone else takes the next open ticket for their team on each run and reports it done, in progress or blocked. The desktop app has four sections, on Home and in the sidebar: Dashboard (progress for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation).
 
 ## Where things go
 

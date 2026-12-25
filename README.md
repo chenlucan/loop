@@ -13,12 +13,12 @@ Loop is built on [OpenCode](https://github.com/anomalyco/opencode), the open sou
 | **ID** | A short ID such as `#6cbe77`, shown on its card and written into every commit it makes |
 | **Role** | Reads `roles/<role>.md` by default (for example `roles/CEO.md`) |
 | **Schedule** | Runs every N minutes, after a teammate's output changes, or on demand |
-| **Task, inputs, output** | What to work on, which files to read, and the output file it keeps up to date for the team |
+| **Tickets, inputs, output** | The ticket it works on, which files to read, and the output file it keeps up to date for the team |
 | **Worktree and repo** | Its own branch `loop/<project>/<agent>`, so agents don't overwrite each other |
 | **Model** | Any model from any provider OpenCode supports, switchable at any time |
 | **Permissions** | `readonly` (for roles such as CEO, lawyer, reviewer), `builder`, or `full` |
 
-**Project, team, board.** A project is what you build: a repository and its purpose and design files. A team is who builds it: agents with roles and a shared mission, launched, paused and measured together. Tasks are the project's pre-defined work: leads and reviewers plan them, the others take the next task on each run and report it done, in progress or blocked. The app has four sections: Dashboard (progress, blockers and cost for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation, one click away).
+**Project, team, tickets.** A project is what you build: a repository and its purpose and design files. A team is who builds it: agents with roles and a shared mission, launched, paused and measured together. Tickets are the project's pre-defined work: leads and reviewers plan them, the others take the next ticket on each run and report it done, in progress or blocked. The app has four sections: Dashboard (progress, blockers and cost for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation, one click away).
 
 ## Get started
 
@@ -35,7 +35,7 @@ node src/cli.ts project create momentum --repo ~/code/momentum \
   --context docs/vision.md,docs/architecture.md
 
 # Launch a team: one lead every hour, twenty quant developers every 30 minutes,
-# and the work they start with (one item per line, "title :: detail").
+# and the tickets they start with (one per line, "title :: detail").
 node src/cli.ts team create momentum research --mission "Find signals worth trading" \
   --member lead:1:60 --member quant-dev:20:30 --items work.txt
 
