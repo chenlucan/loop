@@ -26,7 +26,7 @@ const NAME = Object.freeze({ size: 13, weight: "semibold", color: "text-strong" 
 const TITLE = Object.freeze({ size: 18, weight: "semibold", color: "text-strong" });
 const CARD = Object.freeze({ w: 236, pad: 10, gap: 4, radius: 8, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer" });
 const ROW = Object.freeze({ w: "full", pad: 12, gap: 6, radius: 8, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer" });
-const STATUS_FILL = Object.freeze({ todo: "text-weaker", doing: "status-warning", blocked: "status-danger", done: "status-success" });
+const STATUS_FILL = Object.freeze({ todo: "text-weaker", doing: "status-warning", review: "status-info", blocked: "status-danger", done: "status-success" });
 
 module.exports = plugin.defineWindow((ctx) => {
     const Http = ctx.GetService("Http");
@@ -776,6 +776,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const roleIcon = (role) => ROLE_ICON[role] || "cube";
     const TICKET = Object.freeze({
         doing: { label: "In progress", variant: "warning" },
+        review: { label: "In review", variant: "accent" },
         blocked: { label: "Blocked", variant: "danger" },
         todo: { label: "To do", variant: "subtle" },
         done: { label: "Done", variant: "success" },
@@ -800,7 +801,7 @@ module.exports = plugin.defineWindow((ctx) => {
         })) });
     const money = (n) => "$" + (n >= 1 ? n.toFixed(2) : n.toFixed(4));
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-    const totalOf = (c) => c.todo + c.doing + c.blocked + c.done;
+    const totalOf = (c) => c.todo + c.doing + (c.review || 0) + c.blocked + c.done;
     const healthBadge = (key, health) => ui.badge({ key, text: HEALTH[health].label, variant: HEALTH[health].variant, icon: HEALTH[health].icon });
 
     // A page's top row: an optional back link, the title with a badge, and actions on the right (one primary, the rest in ⋯).
@@ -827,7 +828,7 @@ module.exports = plugin.defineWindow((ctx) => {
     function progressBar(counts, width) {
         const total = totalOf(counts);
         if (!total) return ui.box({ w: width, h: 6, radius: 3, fill: "surface-2" });
-        const parts = ["done", "doing", "blocked", "todo"].filter((s) => counts[s] > 0);
+        const parts = ["done", "review", "doing", "blocked", "todo"].filter((s) => counts[s] > 0);
         return ui.row({ w: width, h: 6, radius: 3, fill: "surface-2" }, parts.map((s) => ui.box({ key: s, w: Math.max(2, Math.round((width * counts[s]) / total)), h: 6, fill: STATUS_FILL[s] })));
     }
 
@@ -861,7 +862,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.text(team.project.name, SMALL),
                 ui.row({ gap: 8, align: "center", wrap: true }, roles.length ? roles.map((r) => ui.row({ key: r, gap: 3, align: "center" }, [ui.icon(roleIcon(r), { size: 13, color: "icon-weak" }), ui.text(`${agents.filter((a) => a.role === r).length} ${r}`, SMALL)])) : [ui.text("–", SMALL)]),
                 progressBar(st.tickets, 212),
-                ui.text(`${st.running ? `${st.running} running · ` : ""}${st.tickets.doing} in progress · ${st.tickets.todo} to do · ${st.doneThisWeek} done this week`, { size: 12, color: "text-weak", wrap: true }),
+                ui.text(`${st.running ? `${st.running} running · ` : ""}${st.tickets.doing} in progress · ${st.tickets.review ? `${st.tickets.review} in review · ` : ""}${st.tickets.todo} to do · ${st.doneThisWeek} done this week`, { size: 12, color: "text-weak", wrap: true }),
                 news,
             ]),
         ]);
@@ -916,7 +917,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Ticket list: open tickets first, then the latest done. ----
     function ticketList(view, project, items, teamId) {
         if (!items.length) return empty("No tickets yet. Add the work you want done; agents take tickets in order.", button(view, `${teamId || project.id}-add-tickets-empty`, "Add tickets", () => openAddTasks(project.id, teamId)));
-        const order = { doing: 0, blocked: 1, todo: 2 };
+        const order = { doing: 0, review: 1, blocked: 2, todo: 3 };
         const open = items.filter((i) => i.status !== "done").toSorted((a, b) => order[a.status] - order[b.status] || a.priority - b.priority);
         const done = items.filter((i) => i.status === "done").toSorted((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
         const teams = new Map(project.teams.map((t) => [t.id, t.name]));
@@ -928,17 +929,20 @@ module.exports = plugin.defineWindow((ctx) => {
             ]),
             ui.text(item.agent || (item.teamId ? teams.get(item.teamId) : "any team") || "", { w: 130, size: 11, color: "text-weaker", noWrap: true, truncate: true }),
             item.issue ? ui.row({ gap: 3, align: "center" }, [ui.icon("github", { size: 12, color: "icon-weak" }), ui.text(`#${item.issue}`, SMALL)]) : null,
+            item.pr ? ui.row({ key: `tkpr-${item.id}`, gap: 3, align: "center", px: 4, radius: 4, hover: "surface-hover", cursor: "pointer", label: `Open pull request #${item.pr}`, onPress: view.Handler(() => System.OpenExternal(item.prUrl)) }, [ui.icon("branch", { size: 12, color: "status-info" }), ui.text(`PR #${item.pr}`, { size: 11, color: "status-info" })]) : null,
             ui.spacer(),
             moreButton(view, `tkm-${item.id}`, [
                 item.status !== "done" ? { id: "done", title: "Mark done" } : { id: "todo", title: "Reopen" },
                 item.status === "doing" || item.status === "blocked" ? { id: "todo", title: "Back to to-do" } : null,
                 item.agentId ? { id: "open", title: "Open the agent's session" } : null,
+                item.prUrl ? { id: "pr", title: `Open pull request #${item.pr}` } : null,
                 item.url ? { id: "github", title: "Open on GitHub" } : null,
                 item.status === "todo" ? { id: "delete", title: "Delete" } : null,
             ], (id) => {
                 if (id === "done" || id === "todo") send("PATCH", `/api/items/${item.id}`, { status: id });
                 if (id === "open") openAgentId(item.agentId);
                 if (id === "github") System.OpenExternal(item.url);
+                if (id === "pr") System.OpenExternal(item.prUrl);
                 if (id === "delete") send("DELETE", `/api/items/${item.id}`);
             }),
         ]);
@@ -972,7 +976,10 @@ module.exports = plugin.defineWindow((ctx) => {
         const d = detailFor();
         const teams = allTeams().filter((t) => t.projectId === project.id);
         const githubLine = project.github
-            ? ui.row({ gap: 6, align: "center" }, [ui.icon("github", { size: 14, color: "icon-base" }), ui.text(`Tickets are GitHub issues labeled "loop" in ${project.github}.`, LABEL), syncText(project.githubSync)])
+            ? ui.col({ gap: 6 }, [
+                  ui.row({ gap: 6, align: "center" }, [ui.icon("github", { size: 14, color: "icon-base" }), ui.text(`Tickets are GitHub issues labeled "loop" in ${project.github}.`, LABEL), syncText(project.githubSync)]),
+                  project.git ? pullRequestSwitch(view, project) : null,
+              ])
             : project.githubRemote
               ? ui.row({ gap: 8, align: "center", pad: 10, radius: 8, fill: "surface-1", border: "border-weak" }, [
                     ui.icon("github", { size: 14, color: "icon-base" }),
@@ -1009,6 +1016,21 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.row({ gap: 8, align: "center" }, [ui.text("TICKETS", SMALL), ui.spacer(), button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "ghost")]),
                 d && d.board ? ticketList(view, project, d.board.items) : ui.text("Loading tickets…", LABEL),
             ]),
+        ]);
+    }
+
+    // Turning pull requests on lets Loop push branches and open pull requests as the gh account, so it asks first.
+    function pullRequestSwitch(view, project) {
+        return ui.row({ gap: 8, align: "center" }, [
+            ui.switch({ key: `${project.id}-prs`, label: project.pullRequests ? "Finished tickets become pull requests" : "Agents keep their work on their own branches", checked: project.pullRequests, onChange: view.Handler((event) => {
+                if (event.checked !== true) return send("PATCH", `/api/projects/${project.id}`, { pullRequests: false });
+                askConfirm(
+                    "Ship finished tickets as pull requests?",
+                    `Each ticket gets its own branch from ${project.github}'s base branch. When an agent reports a ticket done, Loop pushes the branch to ${project.github} and opens a pull request that closes the ticket's issue, as the account gh is signed in with. The ticket stays "In review" until someone merges the pull request; Loop never merges.`,
+                    "Turn on pull requests",
+                    () => send("PATCH", `/api/projects/${project.id}`, { pullRequests: true }),
+                );
+            }) }),
         ]);
     }
 
@@ -1075,49 +1097,74 @@ module.exports = plugin.defineWindow((ctx) => {
                 ],
             }),
             ui.row({ gap: 10, align: "center" }, [progressBar(team.status.tickets, 260), ui.text(`${team.status.tickets.done} of ${plural(totalOf(team.status.tickets), "ticket")} done · ${team.status.doneThisWeek} this week`, LABEL)]),
-            ui.col({ gap: 8 }, [ui.text("AGENTS", SMALL), agents.length ? ui.row({ gap: 8, wrap: true }, agents.map((agent) => agentCard(view, agent))) : empty("No agents yet.", button(view, `${team.id}-add-agents-empty`, "Add agents", () => openAddAgents(team)))]),
+            ui.col({ gap: 8 }, [ui.text("AGENTS", SMALL), agents.length ? ui.row({ gap: 14, wrap: true }, agents.map((agent) => agentCard(view, agent))) : empty("No agents yet.", button(view, `${team.id}-add-agents-empty`, "Add agents", () => openAddAgents(team)))]),
             ui.col({ gap: 6 }, [ui.text("TICKETS", SMALL), tickets ? ticketList(view, project, tickets, team.id) : ui.text("Loading tickets…", LABEL)]),
         ]);
     }
 
     // ---- Agent card: its role, state and current work; the card opens its session, ⋯ has the rest. ----
+    // Each status has a tone: working cards glow green with a pulsing dot, failed ones are tinted red, paused ones dim.
     const AGENT = Object.freeze({
-        running: { label: "Working", variant: "warning" },
-        failed: { label: "Failed", variant: "danger" },
-        paused: { label: "Paused", variant: "neutral" },
-        stopped: { label: "Stopped", variant: "neutral" },
-        done: { label: "Idle", variant: "subtle" },
-        idle: { label: "New", variant: "subtle" },
+        running: { label: "Working", tone: "status-success", tint: "status-success-bg", glow: true },
+        failed: { label: "Failed", tone: "status-danger", tint: "status-danger-bg" },
+        paused: { label: "Paused", tone: "text-weaker", dim: true },
+        stopped: { label: "Stopped", tone: "text-weaker" },
+        done: { label: "Idle", tone: "status-info" },
+        idle: { label: "New", tone: "text-weaker" },
     });
 
     function agentCard(view, agent) {
-        const status = agentStatus(agent);
-        const a = AGENT[status] || AGENT.idle;
-        return ui.col({ ...CARD, key: agent.id, label: `Open ${agent.name}'s session`, onPress: view.Handler(() => openAgent(agent)) }, [
-            ui.row({ gap: 6, align: "center" }, [
-                ui.icon(roleIcon(agent.role), { size: 14, color: "icon-base" }),
-                ui.text(agent.name, { ...NAME, noWrap: true, truncate: true }),
-                ui.spacer(),
-                ui.badge({ key: `ab-${agent.id}`, text: a.label, variant: a.variant }),
-            ]),
-            ui.text(agent.workingOn || (agent.lastRun ? `Last run ${ago(agent.lastRun.startedAt)}` : "Hasn't run yet"), { w: "full", size: 12, color: agent.workingOn ? "text-base" : "text-weak", wrap: true, maxLines: 2, truncate: true }),
-            ui.row({ gap: 6, align: "center", pt: 2 }, [
-                ui.text(`${agent.shortID} · ${schedule(agent)} · ${(agent.model || "default model").split("/").pop()}`, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 170 }),
-                ui.spacer(),
-                moreButton(view, `${agent.id}:more`, [
-                    agent.running ? { id: "stop", title: "Stop the run" } : { id: "run", title: "Run now" },
-                    { id: "open", title: "Open session" },
-                    { id: "settings", title: "Settings" },
-                    { id: "delete", title: "Delete agent" },
-                ], (id) => {
-                    if (id === "run") post(`/api/agents/${agent.id}/run`);
-                    if (id === "stop") post(`/api/agents/${agent.id}/stop`);
-                    if (id === "open") openAgent(agent);
-                    if (id === "settings") openAgentSettings(agent);
-                    if (id === "delete") askConfirm(`Delete ${agent.name}?`, "This stops its run, if one is in progress. Its ticket goes back to the to-do list; its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`));
-                }),
+        const a = AGENT[agentStatus(agent)] || AGENT.idle;
+        const ticket = agentTicket(agent);
+        const now = agent.workingOn || (ticket ? ticket.title : "");
+        const line = now || (agent.lastRun ? `Last ran ${ago(agent.lastRun.startedAt)}` : "Hasn't run yet");
+        const lineStyle = { w: "full", size: 13, color: now ? (a.dim ? "text-weak" : "text-strong") : "text-weaker", wrap: true, maxLines: 3, truncate: true };
+        return ui.col({
+            key: agent.id, w: 268, radius: 12, cursor: "pointer", hover: "surface-hover",
+            fill: a.tint || "surface-1", border: a.glow || a.tint ? a.tone : "border-weak",
+            ...(a.glow ? { outline: a.tone, outlineWidth: 2, shadow: "floating" } : { shadow: "raised" }),
+            label: `Open ${agent.name}'s session`, onPress: view.Handler(() => openAgent(agent)),
+        }, [
+            ui.box({ w: "full", h: 3, fill: a.tone }),
+            ui.col({ w: "full", px: 14, pt: 12, pb: 12, gap: 10 }, [
+                ui.row({ gap: 10, align: "center" }, [
+                    ui.box({ w: 32, h: 32, radius: 16, fill: "surface-2", align: "center", justify: "center" }, [ui.icon(roleIcon(agent.role), { size: 16, color: a.dim ? "icon-weak" : "icon-base" })]),
+                    ui.col({ gap: 1, grow: 1, shrink: true, minW: 0 }, [
+                        ui.text(agent.name, { size: 14, weight: "semibold", color: a.dim ? "text-weak" : "text-strong", noWrap: true, truncate: true }),
+                        ui.text(`${agent.role} · ${agent.shortID}`, { size: 11, color: "text-weaker", noWrap: true, truncate: true }),
+                    ]),
+                    ui.row({ gap: 5, align: "center", px: 8, py: 3, radius: 10, fill: "surface-2" }, [
+                        ui.box({ w: 8, h: 8, radius: 4, fill: a.tone, ...(a.glow ? { loop: "blink:1.4:0.25" } : {}) }),
+                        ui.text(a.label, { size: 11, weight: "semibold", color: a.dim ? "text-weak" : "text-base" }),
+                    ]),
+                ]),
+                agent.running && now ? ui.shimmer(line, lineStyle) : ui.text(line, lineStyle),
+                ticket && ticket.pr ? ui.row({ gap: 4, align: "center" }, [ui.icon("branch", { size: 12, color: "status-info" }), ui.text(`PR #${ticket.pr} in review`, { size: 11, color: "status-info" })]) : null,
+                ui.row({ gap: 6, align: "center" }, [
+                    ui.icon("clock", { size: 12, color: "icon-weak" }),
+                    ui.text(`${schedule(agent)} · ${(agent.model || "default model").split("/").pop()}`, { size: 11, color: "text-weaker", noWrap: true, truncate: true, grow: 1, shrink: true, minW: 0 }),
+                    moreButton(view, `${agent.id}:more`, [
+                        agent.running ? { id: "stop", title: "Stop the run" } : { id: "run", title: "Run now" },
+                        { id: "open", title: "Open session" },
+                        { id: "settings", title: "Settings" },
+                        { id: "delete", title: "Delete agent" },
+                    ], (id) => {
+                        if (id === "run") post(`/api/agents/${agent.id}/run`);
+                        if (id === "stop") post(`/api/agents/${agent.id}/stop`);
+                        if (id === "open") openAgent(agent);
+                        if (id === "settings") openAgentSettings(agent);
+                        if (id === "delete") askConfirm(`Delete ${agent.name}?`, "This stops its run, if one is in progress. Its ticket goes back to the to-do list; its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`));
+                    }),
+                ]),
             ]),
         ]);
+    }
+
+    // The ticket an agent holds (in progress, else in review), from the open project's board when it's loaded.
+    function agentTicket(agent) {
+        const d = detailFor();
+        const items = d && d.board ? d.board.items.filter((i) => i.agentId === agent.id) : [];
+        return items.find((i) => i.status === "doing") || items.find((i) => i.status === "review");
     }
 
     const agentStatus = (agent) => (agent.running ? "running" : !agent.enabled ? "paused" : agent.lastRun ? agent.lastRun.status : "idle");
@@ -1151,30 +1198,44 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Sidebar: the four sections, with the projects and teams listed under theirs. ----
     function sidebarView(view) {
         if (state.kind !== "ready") return null;
-        const item = (key, label, active, onPress, extra) =>
-            ui.row({ key, gap: 6, align: "center", py: 3, px: 4, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
-                ui.text(label, { size: 12, color: active ? "text-strong" : "text-base", weight: active ? "semibold" : "regular", noWrap: true, truncate: true }),
+        const item = (key, icon, label, active, onPress, extra) =>
+            ui.row({ key, gap: 8, align: "center", py: 5, px: 8, radius: 6, fill: active ? "surface-selected" : undefined, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
+                ui.icon(icon, { size: 14, color: active ? "icon-base" : "icon-weak" }),
+                ui.text(label, { size: 13, color: active ? "text-strong" : "text-base", weight: active ? "semibold" : "regular", noWrap: true, truncate: true }),
                 ui.spacer(),
                 extra ? ui.text(extra, SMALL) : null,
             ]);
-        const sub = (key, label, active, onPress, dot) =>
-            ui.row({ key, gap: 6, align: "center", py: 2, pl: 14, pr: 4, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
-                dot ? ui.box({ w: 6, h: 6, radius: 3, fill: dot }) : null,
-                ui.text(label, { size: 12, color: active ? "text-strong" : "text-weak", noWrap: true, truncate: true }),
+        const sub = (key, label, active, onPress, dot, hint) =>
+            ui.row({ key, gap: 8, align: "center", py: 4, px: 8, radius: 6, fill: active ? "surface-selected" : undefined, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
+                ui.box({ w: 7, h: 7, radius: 4, fill: dot || "surface-3" }),
+                ui.text(label, { size: 13, color: active ? "text-strong" : "text-base", noWrap: true, truncate: true }),
+                ui.spacer(),
+                hint ? ui.text(hint, SMALL) : null,
+            ]);
+        // A section: a small caps header with its count and a "+" to add one, then its rows, set apart by space.
+        const group = (key, title, count, add, rows, emptyText) =>
+            ui.col({ key, gap: 1, pt: 12 }, [
+                ui.row({ gap: 6, align: "center", px: 8, pb: 4 }, [
+                    ui.text(`${title} · ${count}`, { size: 11, weight: "semibold", color: "text-weaker" }),
+                    ui.spacer(),
+                    ui.button({ key: `${key}-add`, text: "+", size: "small", variant: "ghost", label: `New ${title.toLowerCase().replace(/s$/, "")}`, onPress: view.Handler(add) }),
+                ]),
+                ...(rows.length ? rows : [ui.text(emptyText, { size: 12, color: "text-weaker", px: 8 })]),
             ]);
         const teams = allTeams();
-        return ui.col({ gap: 1, px: 8, py: 6 }, [
-            ui.text(`Loop · ${state.data.running} running`, SMALL),
-            item("nav-dashboard", "Dashboard", section === "dashboard", () => goHome("dashboard")),
-            item("nav-projects", "Projects", section === "projects" && !openProject, () => goHome("projects"), String(projects().length)),
-            ...projects().map((p) => sub(`nav-p-${p.id}`, p.name, section === "projects" && openProject === p.id, () => goHome("projects", p.id))),
-            item("nav-teams", "Teams", section === "teams" && !openTeam, () => goHome("teams"), String(teams.length)),
-            ...teams.map((t) => {
-                const agents = t.project.agents.filter((a) => a.teamId === t.id);
-                const dot = agents.some((a) => a.running) ? "status-warning" : agents.length && agents.every((a) => !a.enabled) ? "text-weaker" : null;
-                return sub(`nav-t-${t.id}`, teamLabel(t), section === "teams" && openTeam === t.id, () => goHome("teams", t.id), dot);
-            }),
-            item("nav-sessions", "Sessions", section === "sessions", () => goHome("sessions"), String(allAgents().length)),
+        return ui.col({ gap: 1, px: 6, py: 6 }, [
+            ui.text(`LOOP · ${state.data.running} running`, { size: 11, weight: "semibold", color: "text-weaker", px: 8, pb: 4 }),
+            item("nav-dashboard", "window-analytics", "Dashboard", section === "dashboard", () => goHome("dashboard")),
+            item("nav-sessions", "speech-bubble", "Sessions", section === "sessions", () => goHome("sessions"), String(allAgents().length)),
+            group("nav-projects", "PROJECTS", projects().length, openNewProject,
+                projects().map((p) => sub(`nav-p-${p.id}`, p.name, section === "projects" && openProject === p.id, () => goHome("projects", p.id), "text-weaker", plural(p.teams.length, "team"))),
+                "No projects yet"),
+            group("nav-teams", "TEAMS", teams.length, () => openNewTeam(projects()[0] && projects()[0].id),
+                teams.map((t) => {
+                    const working = t.project.agents.some((a) => a.teamId === t.id && a.running);
+                    return sub(`nav-t-${t.id}`, t.name, section === "teams" && openTeam === t.id, () => goHome("teams", t.id), HEALTH[t.status.health].fill, working ? "working" : t.project.name);
+                }),
+                "No teams yet"),
         ]);
     }
 
