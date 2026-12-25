@@ -364,6 +364,7 @@ impl App {
 
     /// Home's button and its key: Home, or back to the tab that opened Home if it's still here.
     pub(crate) fn toggle_home(&mut self, tx: &mut Tx) -> bool {
+        if self.home_shown() && option_env!("OPENCODE_RUNE_HOME") == Some("plugin") { return false; } // A plugin's Home stays put.
         if self.home_shown() {
             if let Some(uid) = self.gestures.home_return_tab.take()
                 && self.tabs.iter().any(|tab| tab.uid() == uid && self.tab_visible(tab))

@@ -285,6 +285,10 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     // `sticky top-0 bg-base pb-1 pt-6 md:pb-3 md:pt-12`.
     let mut header = col().key("home-sessions-header").w_full().pt(tier.pick(24.0, 48.0)).pb(tier.pick(4.0, 12.0)).fill(p.bg_base).sticky_top(0.0);
     let home_main = crate::plugin_host::home_main_slots(s, p);
+    // A white-label build (`OPENCODE_RUNE_HOME=plugin`, Loop's) gives Home to its plugin: no search or session list.
+    if option_env!("OPENCODE_RUNE_HOME") == Some("plugin") && !home_main.is_empty() {
+        return col().key("home-column").grow(1.0).shrink().min_w(0.0).pt(tier.pick(24.0, 48.0)).child(col().key("plugin-home-main").w_full().pb(12.0).gap(8.0).children(home_main)).scroll_bar_hover("home");
+    }
     let show_new_btn = !groups.is_empty() && can_create;
     header = header.child(search::field(s, p, selected, width, window_h, tier == Tier::Narrow, scoped));
     if show_new_btn && home_main.is_empty() {
