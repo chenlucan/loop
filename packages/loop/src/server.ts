@@ -17,6 +17,7 @@ const routes: [string, RegExp, Route][] = [
   ["GET", /^\/api\/state$/, () => ({
     projects: Store.projects().map((project) => ({
       ...project,
+      git: Loop.isGit(project.repo),
       board: Store.progress(project.id, undefined, 7).counts,
       teams: Store.teams(project.id).map((team) => ({ ...team, board: Store.progress(project.id, team.id, 7).counts })),
       agents: Store.agents(project.id).map(Loop.view),
@@ -30,8 +31,8 @@ const routes: [string, RegExp, Route][] = [
     return { enabled: Scheduler.enabled() }
   }],
   ["GET", /^\/api\/models$/, () => Loop.models()],
-  // OpenCode's git projects that aren't Loop projects yet, for "Add to Loop".
-  ["GET", /^\/api\/opencode-projects$/, () => Loop.openCodeProjects()],
+  // The roles offered in the pickers, with their default permissions, ticket mode and interval.
+  ["GET", /^\/api\/roles$/, () => Roles.catalog],
   // Dashboard figures: `?project=<id>` (default all) and `?days=<n>` (default 7, at most 365).
   ["GET", /^\/api\/metrics$/, ({ url }) =>
     Store.metrics(url.searchParams.get("project") || undefined, Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7)))],
@@ -175,13 +176,7 @@ export function serve(port: number, options: { scheduler: boolean }) {
     }
   })
   server.listen(port, "127.0.0.1")
-  // Projects added in OpenCode (for example with Home's "Add project") become Loop projects within half a minute.
-  const sync = () => setTimeout(() => {
-    Loop.syncOpenCodeProjects()
-    sync()
-  }, 30_000).unref()
-  Loop.syncOpenCodeProjects()
-  sync()
+
   return server
 }
 
