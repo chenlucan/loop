@@ -509,12 +509,28 @@ pub fn scan_roots() -> Vec<(Tier, PathBuf)> {
         if let Some(dir) = (env.arg)("--plugin-dir") {
             push(Tier::Dev, PathBuf::from(dir));
         }
+        // A white-label build's own plugins (`OPENCODE_RUNE_BUNDLED_PLUGINS` at build time): shipped
+        // with the app, so they run without asking. A relative path is beside the executable, such
+        // as `../Resources/plugins` inside a macOS bundle.
+        if let Some(dir) = option_env!("OPENCODE_RUNE_BUNDLED_PLUGINS").filter(|d| !d.is_empty()) {
+            let dir = PathBuf::from(dir);
+            let dir = if dir.is_absolute() {
+                Some(dir)
+            } else {
+                std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&dir)))
+            };
+            if let Some(dir) = dir {
+                push(Tier::Bundled, dir);
+            }
+        }
         if let Some(config) = (env.config_dir)() {
             push(Tier::Override, config.join("plugins-override"));
         }
         if let Some(data) = (env.data_dir)() {
             push(Tier::User, data.join("plugins"));
-            if let Some(parent) = data.parent() {
+            // OpenCode builds share user plugins from `rune-opencode/plugins`; a white-label build
+            // (`OPENCODE_RUNE_DATA_ID`) keeps to its own folder.
+            if let Some(parent) = data.parent().filter(|_| option_env!("OPENCODE_RUNE_DATA_ID").is_none()) {
                 push(Tier::User, parent.join("rune-opencode").join("plugins"));
             }
         }
