@@ -66,7 +66,30 @@ A project has one list of tickets and one or more teams. Merging project and tea
 
 Any agent may propose tickets with lines like `New ticket: <title> :: <detail>` in its reply (at most five per run, duplicates of open tickets ignored). Proposals join the agent's team's ticket list. So a lead plans, developers deliver, reviewers check and propose fixes, and the user steers by adding, reordering, reopening or unblocking tickets.
 
-**One kind of project.** OpenCode has projects too: every folder opened in it. A Loop project is an OpenCode project that is a git repository. Git projects added in OpenCode (for example with "Add project") become Loop projects within half a minute; those that existed before Loop first looked are offered on the Projects page with **Add to Loop**, so old folders don't flood the list. Folders without git can't be Loop projects, because agents work on their own branches.
+**Project, team and agent, as the user sees them.**
+- **Project:** a folder you pick, best a git repository. In a git repository each agent works in its own worktree on its own branch; in a plain folder agents share the folder and are told not to use git. Loop doesn't import OpenCode's projects: a Loop project exists only when you create it in Loop.
+- **Team:** picks a project; a project can have several teams.
+- **Agent:** a model and a role. Loop offers a short list of roles, each with a starter role file and defaults: **dev**, **reviewer**, **ci**, **quant-researcher**, **quant-dev**, **trader** (recommends, never places orders), **pnl-reporter** and **devops**. Any other role name works as a custom role.
+
+| Role | Permissions | Tickets | Runs every |
+|---|---|---|---|
+| dev | builder | takes | 30 min |
+| reviewer | read-only | plans (files fixes) | 60 min |
+| ci | builder | plans (files failures) | 30 min |
+| quant-researcher | builder | takes | 60 min |
+| quant-dev | builder | takes | 30 min |
+| trader | read-only | plans | 60 min |
+| pnl-reporter | builder | plans (files anomalies) | daily |
+| devops | builder | takes | 60 min |
+
+**Open question: how agents talk to each other.** Hard, so not built yet. What exists today: every agent's latest output is readable by all (the shared outputs folder), tickets carry work and notes between agents, and `triggerAfter` runs an agent when another's output changes. Options to discuss:
+- **Team channel:** one running log per team that every member reads at the start of a run and may append to, with `@agent` or `@role` mentions that wake the one mentioned. Simple and visible; can get noisy.
+- **Direct messages:** an agent sends a message to another agent's session, as the user's chat does today; the receiver sees it on its next run. Precise; harder to follow from outside.
+- **Handoffs through tickets only:** no chat at all; agents talk by filing, commenting on and assigning tickets (GitHub issues, once tickets live there). Auditable and already half-built; slow for quick questions.
+- **Between teams:** tickets addressed to another team, and each team's lead (or a liaison role) reading the other teams' outputs and channels.
+- **Rituals:** a scheduled stand-up run where each team's lead summarizes, and a weekly review across teams.
+
+The likely first step is tickets for work plus a team channel for coordination, since both are visible to the humans watching the dashboard.
 
 **Home is Loop's.** Loop builds set `OPENCODE_RUNE_HOME=plugin`: Home shows only the plugin's four sections (no OpenCode search box or session list), and pressing Home while on Home stays there instead of switching to the previous tab or a new session.
 
