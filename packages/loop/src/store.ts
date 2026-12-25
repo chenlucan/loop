@@ -11,6 +11,8 @@ mkdirSync(path.join(home, "worktrees"), { recursive: true })
 export type Project = {
   id: string
   name: string
+  // What the project is, in a sentence or two, shown wherever the project is.
+  description: string
   repo: string
   baseBranch: string
   contextFiles: string[]
@@ -145,6 +147,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS item_event (
   agent_id TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL
 )`)
 db.exec("CREATE INDEX IF NOT EXISTS item_event_feed ON item_event (project_id, at DESC)")
+if (!columns("project").includes("description")) db.exec("ALTER TABLE project ADD COLUMN description TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("team_id")) db.exec("ALTER TABLE agent ADD COLUMN team_id TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("item_mode")) db.exec("ALTER TABLE agent ADD COLUMN item_mode TEXT NOT NULL DEFAULT ''")
 
@@ -153,6 +156,7 @@ type Row = Record<string, unknown>
 const toProject = (r: Row): Project => ({
   id: String(r.id),
   name: String(r.name),
+  description: String(r.description ?? ""),
   repo: String(r.repo),
   baseBranch: String(r.base_branch),
   contextFiles: JSON.parse(String(r.context_files)),
@@ -294,10 +298,11 @@ export const Store = {
   createProject: (input: Omit<Project, "id" | "createdAt">) => {
     const project = { ...input, id: newId(), createdAt: Date.now() }
     db.prepare(
-      "INSERT INTO project (id, name, repo, base_branch, context_files, roles_dir, default_model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO project (id, name, description, repo, base_branch, context_files, roles_dir, default_model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       project.id,
       project.name,
+      project.description,
       project.repo,
       project.baseBranch,
       JSON.stringify(project.contextFiles),
@@ -314,9 +319,10 @@ export const Store = {
     if (!current) return undefined
     const next = { ...current, ...patch }
     db.prepare(
-      "UPDATE project SET name = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
+      "UPDATE project SET name = ?, description = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
     ).run(
       next.name,
+      next.description,
       next.repo,
       next.baseBranch,
       JSON.stringify(next.contextFiles),

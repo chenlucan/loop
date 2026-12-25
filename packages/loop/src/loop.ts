@@ -7,13 +7,16 @@ import { Runner, running } from "./runner.ts"
 
 // Operations shared by the CLI and the HTTP API. Input arrives already parsed; this layer fills defaults and checks.
 export const Loop = {
-  createProject(input: { name: string; repo: string; baseBranch?: string; contextFiles?: string[]; rolesDir?: string; defaultModel?: string }) {
+  createProject(input: { name: string; description?: string; repo: string; baseBranch?: string; contextFiles?: string[]; rolesDir?: string; defaultModel?: string }) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(input.name)) throw new Error("Project name may use letters, digits, '.', '_' and '-'")
     if (Store.project(input.name)) throw new Error(`Project ${input.name} already exists`)
     const repo = path.resolve(input.repo)
     if (!existsSync(path.join(repo, ".git"))) throw new Error(`${repo} is not a git repository`)
+    const missing = (input.contextFiles ?? []).filter((file) => !existsSync(path.resolve(repo, file)))
+    if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
     return Store.createProject({
       name: input.name,
+      description: input.description?.trim() ?? "",
       repo,
       baseBranch: input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD"),
       contextFiles: input.contextFiles ?? [],
@@ -22,7 +25,8 @@ export const Loop = {
     })
   },
 
-  updateProject(id: string, patch: { contextFiles?: string[]; baseBranch?: string; defaultModel?: string }) {
+  // The name and repository stay as created: worktrees, branches and output folders are named after them.
+  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string }) {
     const project = Store.project(id)
     if (!project) throw new Error("Not found")
     if (patch.baseBranch !== undefined) {
@@ -35,7 +39,17 @@ export const Loop = {
     }
     const missing = (patch.contextFiles ?? []).filter((file) => !existsSync(path.resolve(project.repo, file)))
     if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
-    return Store.updateProject(id, patch)
+    return Store.updateProject(id, { ...patch, ...(patch.description !== undefined ? { description: patch.description.trim() } : {}) })
+  },
+
+  // Deletes a project with its teams, agents and tasks. Agents' worktrees and branches stay in the repository.
+  deleteProject(id: string) {
+    const project = Store.project(id)
+    if (!project) throw new Error("Not found")
+    const busy = Store.agents(project.id).find((agent) => running.has(agent.id))
+    if (busy) throw new Error(`${busy.name} is running; delete the project after its run`)
+    Store.deleteProject(id)
+    return { ok: true }
   },
 
   // Adds `count` agents of one role. Names are `<role>-<n>`, numbered after the role's existing agents.

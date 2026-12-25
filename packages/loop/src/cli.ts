@@ -10,7 +10,7 @@ import { serve } from "./server.ts"
 const usage = `loop — run many role-based OpenCode agents on schedules
 
   loop serve [--port 7420] [--no-scheduler]
-  loop project create <name> --repo <path> [--context a.md,b.md] [--model provider/model] [--base <branch>] [--roles <dir>]
+  loop project create <name> --repo <path> [--description "..."] [--context a.md,b.md] [--model provider/model] [--base <branch>] [--roles <dir>]
   loop agent add <project> --role <role> [--team <name>] [--count n] [--every <minutes>] [--model provider/model]
                  [--task "..."] [--inputs a,b] [--output path.md] [--workspace worktree|repo] [--sync] [--permissions p] [--after a,b]
 
@@ -58,6 +58,7 @@ const { positionals, values } = parseArgs({
     mission: { type: "string" },
     member: { type: "string", multiple: true },
     items: { type: "string" },
+    description: { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 })
@@ -97,6 +98,7 @@ async function main() {
   if (command === "project create") {
     const project = Loop.createProject({
       name: positionals[2] ?? "",
+      description: values.description,
       repo: values.repo ?? process.cwd(),
       contextFiles: csv(values.context),
       defaultModel: values.model,
