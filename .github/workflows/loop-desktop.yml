@@ -1,0 +1,165 @@
+# Builds Loop's desktop app (OpenCode's Rune desktop as Loop, see packages/loop/DESIGN.md) for
+# macOS, Windows and Linux. Started by hand only, so it never runs on OpenCode's own pushes.
+#
+# Each build carries the Loop plugin, the Loop server and a pinned, checksum-verified Node.js.
+# macOS is signed and notarized when these secrets exist, and ad-hoc signed otherwise:
+#   LOOP_MACOS_CERT_P12 (base64 Developer ID Application .p12), LOOP_MACOS_CERT_PASSWORD,
+#   LOOP_NOTARY_APPLE_ID, LOOP_NOTARY_PASSWORD (app-specific), LOOP_NOTARY_TEAM_ID.
+# Windows and Linux are portable archives for now: no installer, no package manager formats.
+name: loop-desktop
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: v26.5.0
+  LOOP_PROFILE: release-quick
+  # Loop's white-label build variables (packages/loop/DEV.md "Loop-branded build").
+  OPENCODE_RUNE_BUILD_CHANNEL: local
+  OPENCODE_RUNE_WINDOW_TITLE: Loop
+  OPENCODE_RUNE_PRODUCT_NAME: Loop
+  OPENCODE_RUNE_DATA_ID: rune-loop
+  OPENCODE_RUNE_BUNDLE_ID: dev.loop.desktop
+  OPENCODE_RUNE_URL_SCHEME: loop
+  OPENCODE_RUNE_FAMILY: dev.loop
+  OPENCODE_RUNE_PUBLISHER: Loop
+  OPENCODE_RUNE_UPDATER: "off"
+  OPENCODE_RUNE_TIPS: "off"
+  OPENCODE_RUNE_START: home
+  OPENCODE_RUNE_TAB_LAYOUT: vertical
+  OPENCODE_RUNE_WORDMARK: loop
+  # Placeholders until Loop has its own site and tracker.
+  OPENCODE_RUNE_SITE_URL: https://loop.example
+  OPENCODE_RUNE_DOCS_URL: https://loop.example/docs
+  OPENCODE_RUNE_ISSUES_URL: https://loop.example/issues/new
+
+jobs:
+  macos:
+    runs-on: macos-15
+    # Job-level so the steps' `if` can see whether the secrets exist.
+    env:
+      LOOP_MACOS_CERT_P12: ${{ secrets.LOOP_MACOS_CERT_P12 }}
+      LOOP_MACOS_CERT_PASSWORD: ${{ secrets.LOOP_MACOS_CERT_PASSWORD }}
+      LOOP_NOTARY_APPLE_ID: ${{ secrets.LOOP_NOTARY_APPLE_ID }}
+      LOOP_NOTARY_PASSWORD: ${{ secrets.LOOP_NOTARY_PASSWORD }}
+      LOOP_NOTARY_TEAM_ID: ${{ secrets.LOOP_NOTARY_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: rustup toolchain install
+      - name: Build Loop.app
+        run: packages/loop/desktop/package-mac-release.sh
+      - name: Import signing certificate
+        if: env.LOOP_MACOS_CERT_P12 != ''
+        run: |
+          keychain="$RUNNER_TEMP/loop.keychain-db"
+          security create-keychain -p loop "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p loop "$keychain"
+          echo "$LOOP_MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$LOOP_MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k loop "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+      - name: Sign and make the disk image
+        run: packages/loop/desktop/sign-mac.sh
+      - name: Notarize
+        if: env.LOOP_NOTARY_APPLE_ID != ''
+        run: |
+          dmg=packages/loop/desktop/build/release/Loop.dmg
+          xcrun notarytool submit "$dmg" --apple-id "$LOOP_NOTARY_APPLE_ID" --password "$LOOP_NOTARY_PASSWORD" --team-id "$LOOP_NOTARY_TEAM_ID" --wait
+          xcrun stapler staple "$dmg"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: loop-macos-arm64
+          path: packages/loop/desktop/build/release/Loop.dmg
+
+  linux:
+    runs-on: ubuntu-24.04
+    env:
+      NODE_SHA256: 9f619528f1db5ddc41dccf54211066fb42228d69a156733c69cb9d6cc92e358c
+      # Everything sits beside the executable in the archive's Loop/ folder.
+      OPENCODE_RUNE_BUNDLED_PLUGINS: plugins
+      OPENCODE_RUNE_LOOP_SERVER: loop/src/cli.ts
+      OPENCODE_RUNE_LOOP_NODE: node/bin/node
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: rustup toolchain install
+      - name: Build
+        working-directory: packages/desktop
+        run: cargo build --locked -p opencode-desktop --profile "$LOOP_PROFILE" --no-default-features --features embed-plugins,knobs
+      - name: Stage Loop/
+        run: |
+          out="$RUNNER_TEMP/Loop"
+          mkdir -p "$out/plugins" "$out/loop" "$out/node/bin"
+          cp "packages/desktop/target/$LOOP_PROFILE/opencode-desktop" "$out/loop-desktop"
+          cp -R packages/loop/plugins/loop "$out/plugins/loop"
+          cp -R packages/loop/src "$out/loop/src"
+          cp packages/loop/package.json "$out/loop/"
+          cp packages/desktop/LICENSE packages/desktop/THIRD_PARTY_NOTICES.md "$out/"
+          curl -fsSL -o node.tar.xz "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz"
+          echo "$NODE_SHA256  node.tar.xz" | sha256sum -c -
+          tar -xJf node.tar.xz --strip-components=1 -C "$out/node" "node-$NODE_VERSION-linux-x64/bin/node" "node-$NODE_VERSION-linux-x64/LICENSE"
+          tar -C "$RUNNER_TEMP" -czf loop-linux-x64.tar.gz Loop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: loop-linux-x64
+          path: loop-linux-x64.tar.gz
+
+  windows:
+    runs-on: windows-2025
+    env:
+      NODE_SHA256: d3b2277dbcccfdf24ef6302928f64f484cff1d77a6d3caa3a28f4d20ce9158f6
+      OPENCODE_RUNE_BUNDLED_PLUGINS: plugins
+      OPENCODE_RUNE_LOOP_SERVER: loop/src/cli.ts
+      OPENCODE_RUNE_LOOP_NODE: node/node.exe
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        shell: bash
+        run: rustup toolchain install
+      - name: Build
+        working-directory: packages/desktop
+        shell: bash
+        run: cargo build --locked -p opencode-desktop --profile "$LOOP_PROFILE" --no-default-features --features embed-plugins,knobs
+      - name: Stage Loop/
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/Loop"
+          mkdir -p "$out/plugins" "$out/loop" "$out/node"
+          cp "packages/desktop/target/$LOOP_PROFILE/opencode-desktop.exe" "$out/Loop.exe"
+          cp -R packages/loop/plugins/loop "$out/plugins/loop"
+          cp -R packages/loop/src "$out/loop/src"
+          cp packages/loop/package.json "$out/loop/"
+          cp packages/desktop/LICENSE packages/desktop/THIRD_PARTY_NOTICES.md "$out/"
+          curl -fsSL -o node.zip "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-win-x64.zip"
+          echo "$NODE_SHA256  node.zip" | sha256sum -c -
+          unzip -q node.zip "node-$NODE_VERSION-win-x64/node.exe" "node-$NODE_VERSION-win-x64/LICENSE"
+          mv "node-$NODE_VERSION-win-x64/node.exe" "node-$NODE_VERSION-win-x64/LICENSE" "$out/node/"
+          (cd "$RUNNER_TEMP" && 7z a -tzip loop-windows-x64.zip Loop > /dev/null)
+          mv "$RUNNER_TEMP/loop-windows-x64.zip" .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: loop-windows-x64
+          path: loop-windows-x64.zip
