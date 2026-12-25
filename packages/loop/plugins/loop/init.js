@@ -60,6 +60,7 @@ module.exports = plugin.defineWindow((ctx) => {
         for (;;) {
             const next = await fetchState();
             if (JSON.stringify(next) !== JSON.stringify(state)) set(next);
+            loadRoles();
             await task.wait(POLL_SECONDS);
         }
     });
@@ -124,7 +125,6 @@ module.exports = plugin.defineWindow((ctx) => {
         detail = null;
         loadDetail();
         if (next === "dashboard") loadMetrics();
-        if (next === "projects") loadSuggestions();
         changed.Fire();
     }
 
@@ -137,21 +137,6 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Data that only some views need: progress, a project's tickets and activity, and run costs. ----
     let detail = null;
     let metrics = null;
-    // OpenCode's git projects that aren't in Loop yet, shown on the Projects page.
-    let suggestions = [];
-
-    function loadSuggestions() {
-        if (state.kind !== "ready") return;
-        const base = state.base;
-        task.spawn(async () => {
-            const res = await Http.FetchAsync({ url: `${base}/api/opencode-projects`, timeout: 30 }).catch(() => null);
-            const next = res && res.ok ? res.json ?? JSON.parse(res.text) : [];
-            if (JSON.stringify(next) !== JSON.stringify(suggestions)) {
-                suggestions = next;
-                changed.Fire();
-            }
-        });
-    }
     let metricsDays = 7;
 
     function scopeIds() {
@@ -200,7 +185,6 @@ module.exports = plugin.defineWindow((ctx) => {
             await task.wait(5);
             loadDetail();
             if (section === "dashboard" && tick % 3 === 0) loadMetrics();
-            if (section === "projects" && !openProject && tick % 2 === 0) loadSuggestions();
         }
     });
 
@@ -239,6 +223,24 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // The predefined roles (`/api/roles`): role, title, description and default interval.
+    let roles = [];
+
+    function loadRoles() {
+        if (roles.length || state.kind !== "ready") return;
+        const base = state.base;
+        task.spawn(async () => {
+            const res = await Http.FetchAsync({ url: `${base}/api/roles` }).catch(() => null);
+            roles = res && res.ok ? res.json ?? JSON.parse(res.text) : [];
+            changed.Fire();
+        });
+    }
+
+    const CUSTOM = "__custom";
+    const roleOptions = () => [...roles.map((r) => ({ value: r.role, label: r.title })), { value: CUSTOM, label: "Custom role…" }];
+    const roleDescription = (name) => (name === CUSTOM ? "Any role name; its role file starts from a generic template." : (roles.find((r) => r.role === name) || { description: "" }).description);
+    const roleEvery = (name) => (roles.find((r) => r.role === name) || { every: 60 }).every;
+
     function modelOptionsFor(current, emptyLabel) {
         return [{ value: "", label: emptyLabel || "Project default" }, ...[...new Set([current, ...models].filter(Boolean))].map((m) => ({ value: m, label: m }))];
     }
@@ -254,7 +256,8 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.button({ key: `${prefix}-cancel`, text: "Cancel", variant: "ghost", onPress: view.Handler(() => Dialog.Close()) }),
             ui.button({ key: `${prefix}-submit`, text: busy ? busyVerb : verb, variant: "primary", disabled: busy, onPress: view.Handler(onSubmit) }),
         ]);
-    const body = (key, children) => ui.col({ key, w: "full", px: 16, pt: 4, pb: 8, gap: 10 }, children);
+    // A dialog's body scrolls when it's taller than the dialog, so the footer's buttons stay in view.
+    const body = (key, children) => ui.col({ key, w: "full", px: 16, pt: 4, pb: 8, gap: 10, shrink: true, minH: 0, scrollY: true }, children);
 
     // Runs a dialog's request: on success closes it and calls `then`, else shows the server's error.
     function submitDialog(get, put, request, then) {
@@ -299,25 +302,25 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) => {
             if (newProject.tag === "closed") return null;
             const busy = newProject.tag === "submitting";
-            return ui.col({ key: "loop-np", w: "full", fill: "bg-base" }, [
-                ui.dialogHeader({ key: "loop-np-header", title: "New project", description: "A project is what your agents build: one git repository, and the files that describe its purpose and design." }),
+            return ui.col({ key: "loop-np", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
+                ui.dialogHeader({ key: "loop-np-header", title: "New project", description: "A project is a folder your agents work in, best a git repository: then each agent works on its own branch." }),
                 body("loop-np-body", [
                     field("Name (empty: the folder's name)", "loop-np-name", projName, { placeholder: "trading-bot" }),
                     field("What it is", "loop-np-description", projDescription, { multiline: true, placeholder: "A momentum trading strategy for US equities, from research to paper trading" }),
                     ui.col({ gap: 4 }, [
-                        ui.text("Git repository folder", LABEL),
+                        ui.text("Folder (a git repository is best)", LABEL),
                         ui.row({ gap: 6, align: "center" }, [
                             ui.field({ key: "loop-np-repo", w: 440, editor: projRepo, placeholder: "/path/to/repo" }),
                             ui.button({ key: "loop-np-choose", text: "Choose…", size: "small", variant: "outline", onPress: view.Handler(() => task.spawn(async () => {
-                                const dir = await Workspace.PickDirectoryAsync({ title: "Choose the project's git repository" }).catch(() => null);
+                                const dir = await Workspace.PickDirectoryAsync({ title: "Choose the project's folder" }).catch(() => null);
                                 if (dir) projRepo.SetText(dir);
                                 if (dir && !projName.Text().trim()) projName.SetText(dir.split(/[\\/]/).filter(Boolean).pop() || "");
                                 changed.Fire();
                             })) }),
                         ]),
                     ]),
-                    field("Purpose and design files, in the repository (comma separated)", "loop-np-files", projFiles, { placeholder: "docs/vision.md, docs/architecture.md" }),
-                    field("Base branch (empty: the repository's current branch)", "loop-np-base", projBase),
+                    field("Purpose and design files, in the folder (comma separated)", "loop-np-files", projFiles, { placeholder: "docs/vision.md, docs/architecture.md" }),
+                    field("Base branch, for a git repository (empty: its current branch)", "loop-np-base", projBase),
                     selectField(models.length ? "Default model" : "Default model (loading the list…)", "loop-np-model", newProject.model, modelOptionsFor(newProject.model, "OpenCode's default"), view.Handler((event) => {
                         if (newProject.tag === "editing") newProject = { ...newProject, model: event.value ?? "" };
                         changed.Fire();
@@ -362,12 +365,12 @@ module.exports = plugin.defineWindow((ctx) => {
             if (editProject.tag === "closed") return null;
             const busy = editProject.tag === "submitting";
             const project = editProject.project;
-            return ui.col({ key: "loop-ep", w: "full", fill: "bg-base" }, [
-                ui.dialogHeader({ key: "loop-ep-header", title: `Edit ${project.name}`, description: `Repository ${project.repo}. The name and repository can't change: agents' worktrees and branches are named after them.` }),
+            return ui.col({ key: "loop-ep", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
+                ui.dialogHeader({ key: "loop-ep-header", title: `Edit ${project.name}`, description: `Folder ${project.repo}. The name and folder can't change: agents' worktrees and branches are named after them.` }),
                 body("loop-ep-body", [
                     field("What it is", "loop-ep-description", editDescription, { multiline: true }),
-                    field("Purpose and design files, in the repository (comma separated)", "loop-ep-files", editFiles),
-                    field("Base branch", "loop-ep-base", editBase),
+                    field("Purpose and design files, in the folder (comma separated)", "loop-ep-files", editFiles),
+                    project.git ? field("Base branch", "loop-ep-base", editBase) : null,
                     selectField(models.length ? "Default model" : "Default model (loading the list…)", "loop-ep-model", editProject.model, modelOptionsFor(editProject.model, "OpenCode's default"), view.Handler((event) => {
                         if (editProject.tag === "editing") editProject = { ...editProject, model: event.value ?? "" };
                         changed.Fire();
@@ -385,32 +388,81 @@ module.exports = plugin.defineWindow((ctx) => {
         },
     });
 
-    // New team: the team, its agents ("role count every", one per line) and the tickets it starts with.
+    // New team: the team, its agents (rows of role, how many and how often) and the tickets it starts with.
     const teamName = ctx.CreateEditor("");
     const teamMission = ctx.CreateEditor("");
-    const teamMembers = ctx.CreateEditor("");
     const teamTasks = ctx.CreateEditor("");
+    // Up to six role rows, each with its own editors for how many, how often and a custom role name.
+    const MAX_ROWS = 6;
+    const rowEditors = Array.from({ length: MAX_ROWS }, () => ({ count: ctx.CreateEditor("1"), every: ctx.CreateEditor("30"), custom: ctx.CreateEditor("") }));
     let newTeam = { tag: "closed" };
+
+    function setRow(i, roleName, n) {
+        rowEditors[i].count.SetText(String(n));
+        rowEditors[i].every.SetText(String(roleEvery(roleName)));
+        rowEditors[i].custom.SetText("");
+    }
 
     function openNewTeam(projectId) {
         const project = findProject(projectId) || projects()[0];
         if (!project) return openNewProject();
         teamName.SetText("");
         teamMission.SetText("");
-        teamMembers.SetText("lead 1 60\ndeveloper 3 30");
         teamTasks.SetText("");
-        newTeam = { tag: "editing", projectId: project.id, model: project.defaultModel || "", error: "" };
+        const rows = [{ role: "dev", n: 3 }, { role: "reviewer", n: 1 }];
+        rows.forEach((r, i) => setRow(i, r.role, r.n));
+        newTeam = { tag: "editing", projectId: project.id, model: project.defaultModel || "", rows: rows.map((r) => r.role), error: "" };
         changed.Fire();
         Dialog.Open("new-team");
         loadModels();
+        loadRoles();
     }
 
-    // "quant-dev 3 30" → { role, count, intervalMinutes }; count and minutes are optional.
-    function parseMembers(text) {
-        return text.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
-            const [role, count, every] = line.split(/\s+/);
-            return { role, count: Number(count) || 1, ...(every !== undefined ? { intervalMinutes: Number(every) || 0 } : {}) };
-        });
+    function memberRows(view) {
+        const rows = newTeam.rows;
+        return ui.col({ gap: 6 }, [
+            ui.text("Agents: a role, how many, and how often each runs", LABEL),
+            ...rows.map((roleName, i) => ui.col({ key: `loop-nt-row-${i}`, gap: 0 }, [ui.row({ gap: 6, align: "center" }, [
+                ui.select({ key: `loop-nt-role-${i}`, value: roleName, options: roleOptions(), onChange: view.Handler((event) => {
+                    if (newTeam.tag !== "editing") return;
+                    const next = event.value ?? roleName;
+                    newTeam = { ...newTeam, rows: rows.map((r, j) => (j === i ? next : r)) };
+                    if (next !== CUSTOM) rowEditors[i].every.SetText(String(roleEvery(next)));
+                    changed.Fire();
+                }) }),
+                roleName === CUSTOM ? ui.field({ key: `loop-nt-custom-${i}`, w: 120, editor: rowEditors[i].custom, placeholder: "role name" }) : null,
+                ui.text("×", LABEL),
+                ui.field({ key: `loop-nt-count-${i}`, w: 48, editor: rowEditors[i].count }),
+                ui.text("every", LABEL),
+                ui.field({ key: `loop-nt-every-${i}`, w: 60, editor: rowEditors[i].every }),
+                ui.text("min", LABEL),
+                rows.length > 1 ? button(view, `loop-nt-remove-${i}`, "Remove", () => {
+                    if (newTeam.tag !== "editing") return;
+                    for (let j = i; j < rows.length - 1; j++) {
+                        rowEditors[j].count.SetText(rowEditors[j + 1].count.Text());
+                        rowEditors[j].every.SetText(rowEditors[j + 1].every.Text());
+                        rowEditors[j].custom.SetText(rowEditors[j + 1].custom.Text());
+                    }
+                    newTeam = { ...newTeam, rows: rows.filter((_, j) => j !== i) };
+                    changed.Fire();
+                }, "ghost") : null,
+            ]), ui.text(roleDescription(roleName), { size: 11, color: "text-weaker", pl: 12 })])),
+            rows.length < MAX_ROWS ? ui.row({ gap: 0 }, [button(view, "loop-nt-add-role", "Add a role", () => {
+                if (newTeam.tag !== "editing") return;
+                setRow(rows.length, "dev", 1);
+                newTeam = { ...newTeam, rows: [...rows, "dev"] };
+                changed.Fire();
+            }, "ghost"), ui.spacer()]) : null,
+        ]);
+    }
+
+    function members(editing) {
+        return editing.rows.map((roleName, i) => ({
+            role: roleName === CUSTOM ? rowEditors[i].custom.Text().trim() : roleName,
+            count: Number(rowEditors[i].count.Text()) || 1,
+            intervalMinutes: Math.max(0, Number(rowEditors[i].every.Text()) || 0),
+            model: editing.model,
+        }));
     }
 
     ctx.AddDialog({
@@ -421,16 +473,16 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) => {
             if (newTeam.tag === "closed") return null;
             const busy = newTeam.tag === "submitting";
-            return ui.col({ key: "loop-nt", w: "full", fill: "bg-base" }, [
-                ui.dialogHeader({ key: "loop-nt-header", title: "New team", description: "A team is a group of agents with a shared mission. Leads and reviewers plan the project's tickets; the others take them one at a time, each in its own worktree and session." }),
+            return ui.col({ key: "loop-nt", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
+                ui.dialogHeader({ key: "loop-nt-header", title: "New team", description: "A team is a group of agents with a shared mission. Reviewers and planners propose the project's tickets; the others take them one at a time, each in its own session (and branch, in a git project)." }),
                 body("loop-nt-body", [
                     selectField("Project", "loop-nt-project", newTeam.projectId, projects().map((p) => ({ value: p.id, label: p.name })), view.Handler((event) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, projectId: event.value ?? newTeam.projectId };
                         changed.Fire();
                     })),
                     field("Team name", "loop-nt-name", teamName, { placeholder: "research" }),
-                    field("Mission", "loop-nt-mission", teamMission, { multiline: true, placeholder: "What this team is for, in a sentence or two" }),
-                    field("Agents: role, how many, run every (minutes), one role per line", "loop-nt-members", teamMembers, { multiline: true }),
+                    field("Mission", "loop-nt-mission", teamMission, { placeholder: "What this team is for, in a sentence" }),
+                    memberRows(view),
                     selectField(models.length ? "Model" : "Model (loading the list…)", "loop-nt-model", newTeam.model, modelOptionsFor(newTeam.model), view.Handler((event) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, model: event.value ?? "" };
                         changed.Fire();
@@ -442,7 +494,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     submitDialog(() => newTeam, (v) => (newTeam = v), (editing) => send("POST", `/api/projects/${editing.projectId}/teams`, {
                         name: teamName.Text().trim(),
                         mission: teamMission.Text(),
-                        members: parseMembers(teamMembers.Text()).map((m) => ({ ...m, model: editing.model })),
+                        members: members(editing),
                         items: teamTasks.Text(),
                     }), (result) => result && result.team && go("teams", result.team.id))),
             ]);
@@ -470,7 +522,7 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) => {
             if (editTeam.tag === "closed") return null;
             const busy = editTeam.tag === "submitting";
-            return ui.col({ key: "loop-et", w: "full", fill: "bg-base" }, [
+            return ui.col({ key: "loop-et", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
                 ui.dialogHeader({ key: "loop-et-header", title: `Edit team ${editTeam.team.name}`, description: "Its agents read the mission at the start of every run." }),
                 body("loop-et-body", [field("Team name", "loop-et-name", editTeamName), field("Mission", "loop-et-mission", editTeamMission, { multiline: true }), errorText(editTeam.error)]),
                 footer(view, "loop-et", busy, "Save", "Saving…", () =>
@@ -500,7 +552,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const busy = addTasks.tag === "submitting";
             const project = findProject(addTasks.projectId);
             if (!project) return null;
-            return ui.col({ key: "loop-at", w: "full", fill: "bg-base" }, [
+            return ui.col({ key: "loop-at", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
                 ui.dialogHeader({ key: "loop-at-header", title: `Add tickets to ${project.name}`, description: "One ticket per line, details after \" :: \". Agents take tickets in order and report each one done, in progress or blocked." }),
                 body("loop-at-body", [
                     field("Tickets", "loop-at-tickets", tasksText, { multiline: true, placeholder: "Signal library :: one module per signal" }),
@@ -516,7 +568,7 @@ module.exports = plugin.defineWindow((ctx) => {
         },
     });
 
-    // Add agents to a team.
+    // Add agents to a team: a predefined role or a custom one.
     const role = ctx.CreateEditor("");
     const count = ctx.CreateEditor("1");
     const every = ctx.CreateEditor("60");
@@ -527,12 +579,13 @@ module.exports = plugin.defineWindow((ctx) => {
         const project = findProject(team.projectId);
         role.SetText("");
         count.SetText("1");
-        every.SetText("60");
+        every.SetText(String(roleEvery("dev")));
         instructions.SetText("");
-        addAgents = { tag: "editing", team, model: (project && project.defaultModel) || "", permissions: "", error: "" };
+        addAgents = { tag: "editing", team, role: "dev", model: (project && project.defaultModel) || "", permissions: "", error: "" };
         changed.Fire();
         Dialog.Open("add-agents");
         loadModels();
+        loadRoles();
     }
 
     ctx.AddDialog({
@@ -543,10 +596,17 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) => {
             if (addAgents.tag === "closed") return null;
             const busy = addAgents.tag === "submitting";
-            return ui.col({ key: "loop-add", w: "full", fill: "bg-base" }, [
-                ui.dialogHeader({ key: "loop-add-header", title: `Add agents to ${addAgents.team.name}`, description: "Each agent gets its own ID, worktree and OpenCode session. Its role file is created from a template if missing." }),
+            return ui.col({ key: "loop-add", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
+                ui.dialogHeader({ key: "loop-add-header", title: `Add agents to ${addAgents.team.name}`, description: "Each agent gets its own ID and OpenCode session, and in a git project its own branch." }),
                 body("loop-add-body", [
-                    field("Role (reads roles/<role>.md)", "loop-add-role", role, { placeholder: "quant-dev" }),
+                    selectField("Role (its instructions are in roles/<role>.md, created from a template)", "loop-add-role-pick", addAgents.role, roleOptions(), view.Handler((event) => {
+                        if (addAgents.tag !== "editing") return;
+                        addAgents = { ...addAgents, role: event.value ?? addAgents.role };
+                        if (addAgents.role !== CUSTOM) every.SetText(String(roleEvery(addAgents.role)));
+                        changed.Fire();
+                    })),
+                    ui.text(roleDescription(addAgents.role), { size: 11, color: "text-weaker" }),
+                    addAgents.role === CUSTOM ? field("Custom role name", "loop-add-role", role, { placeholder: "data-engineer" }) : null,
                     ui.row({ gap: 10 }, [
                         ui.col({ w: 120, gap: 4 }, [ui.text("How many", LABEL), ui.field({ key: "loop-add-count", w: "full", editor: count })]),
                         ui.col({ w: 200, gap: 4 }, [ui.text("Run every (minutes)", LABEL), ui.field({ key: "loop-add-every", w: "full", editor: every, placeholder: "0 = by hand" })]),
@@ -555,7 +615,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (addAgents.tag === "editing") addAgents = { ...addAgents, model: event.value ?? "" };
                         changed.Fire();
                     })),
-                    selectField("Permissions", "loop-add-permissions", addAgents.permissions, [{ value: "", label: "From the role (read-only for CEO, CTO, BD, lawyer…)" }, ...PERMISSIONS], view.Handler((event) => {
+                    selectField("Permissions", "loop-add-permissions", addAgents.permissions, [{ value: "", label: "From the role (read-only for reviewers and traders)" }, ...PERMISSIONS], view.Handler((event) => {
                         if (addAgents.tag === "editing") addAgents = { ...addAgents, permissions: event.value ?? "" };
                         changed.Fire();
                     })),
@@ -564,7 +624,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]),
                 footer(view, "loop-add", busy, "Add", "Adding…", () =>
                     submitDialog(() => addAgents, (v) => (addAgents = v), (editing) => send("POST", `/api/projects/${editing.team.projectId}/agents`, {
-                        role: role.Text().trim(),
+                        role: editing.role === CUSTOM ? role.Text().trim() : editing.role,
                         count: Number(count.Text()) || 1,
                         intervalMinutes: Number(every.Text()) || 0,
                         model: editing.model,
@@ -608,7 +668,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const agent = editAgent.agent;
             const busy = editAgent.tag === "submitting";
             const project = findProject(agent.projectId);
-            return ui.col({ key: "loop-settings", w: "full", fill: "bg-base" }, [
+            return ui.col({ key: "loop-settings", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
                 ui.dialogHeader({ key: "loop-settings-header", title: `${agent.name} ${agent.shortID}`, description: `Role ${agent.role}. Changes apply from its next run; permissions apply at once.` }),
                 body("loop-settings-body", [
                     field("Standing instructions (empty: follow the role file and the project's tickets)", "loop-settings-task", editTask, { multiline: true }),
@@ -666,7 +726,7 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view) => {
             if (confirm.tag === "closed") return null;
             const busy = confirm.tag === "working";
-            return ui.col({ key: "loop-confirm", w: "full", fill: "bg-base" }, [
+            return ui.col({ key: "loop-confirm", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
                 ui.dialogHeader({ key: "loop-confirm-header", title: confirm.title, description: confirm.message }),
                 body("loop-confirm-body", [errorText(confirm.error)]),
                 ui.row({ key: "loop-confirm-footer", w: "full", px: 16, py: 12, gap: 8, justify: "end" }, [
@@ -870,27 +930,13 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Projects ----
     function projectsList(view) {
         return ui.col({ gap: 10 }, [
-            pageTitle(view, null, "Projects", "A project is what your agents build: a git repository, the files that describe its purpose and design, and its tickets.", [button(view, "loop-new-project", "New project", openNewProject, "primary")]),
-            ...(projects().length ? [] : [empty("No projects yet. Create one, or add one of your OpenCode projects below.")]),
+            pageTitle(view, null, "Projects", "A project is a folder your agents work in, best a git repository, with the files that describe its purpose and design, and its tickets.", [button(view, "loop-new-project", "New project", openNewProject, "primary")]),
+            ...(projects().length ? [] : [empty("No projects yet. A project is a folder your agents work in, best a git repository.", button(view, "loop-first-project", "New project", openNewProject, "primary"))]),
             ...projects().map((p) => ui.col({ ...ROW, key: `pr-${p.id}`, onPress: view.Handler(() => go("projects", p.id)) }, [
                 ui.row({ gap: 8, align: "center" }, [ui.text(p.name, NAME), ui.text(p.repo, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 380 }), ui.spacer(), ui.text(`${plural(p.teams.length, "team")} · ${plural(p.agents.length, "agent")}`, LABEL)]),
                 ui.text(p.description || "No description yet: edit the project to say what it is.", { size: 12, color: p.description ? "text-base" : "text-weaker", wrap: true, maxLines: 2, truncate: true, w: 700 }),
                 ui.row({ gap: 10, align: "center" }, [progressBar(p.board, 240), ui.text(countsLine(p.board), LABEL)]),
             ])),
-            suggestions.length ? ui.col({ gap: 4, pt: 10 }, [
-                ui.text("YOUR OPENCODE PROJECTS, NOT IN LOOP YET", SMALL),
-                ui.text("Git projects you opened in OpenCode. Projects you add in OpenCode from now on join Loop by themselves.", { size: 12, color: "text-weak", wrap: true, w: 700 }),
-                ...suggestions.slice(0, 12).map((sug) => ui.row({ key: `sug-${sug.id}`, gap: 8, align: "center", py: 3 }, [
-                    ui.text(sug.name, { w: 180, size: 13, color: "text-strong", noWrap: true, truncate: true }),
-                    ui.text(sug.path, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 400 }),
-                    ui.spacer(),
-                    button(view, `sug-${sug.id}-add`, "Add to Loop", () => send("POST", "/api/projects", { repo: sug.path }).then((res) => {
-                        loadSuggestions();
-                        const created = res && res.ok ? res.json ?? JSON.parse(res.text) : null;
-                        if (created && created.id) go("projects", created.id);
-                    })),
-                ])),
-            ]) : null,
         ]);
     }
 
@@ -900,11 +946,11 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.col({ gap: 14 }, [
             pageTitle(view, { label: "Projects", go: () => go("projects") }, project.name, project.description || "No description yet.", [
                 button(view, `${project.id}-edit`, "Edit", () => openEditProject(project), "ghost"),
-                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tickets from Loop. The repository, and the agents' branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
+                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tickets from Loop. The folder, and any branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
                 button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "outline"),
                 button(view, `${project.id}-new-team`, "New team", () => openNewTeam(project.id), "primary"),
             ]),
-            ui.text(`Repository ${project.repo} · base branch ${project.baseBranch} · default model ${project.defaultModel || "OpenCode's default"} · purpose and design files: ${files}`, { size: 11, color: "text-weaker", wrap: true, w: 720 }),
+            ui.text(`${project.git ? `Git repository ${project.repo} · base branch ${project.baseBranch}` : `Folder ${project.repo} (not a git repository: agents share it, without branches of their own)`} · default model ${project.defaultModel || "OpenCode's default"} · purpose and design files: ${files}`, { size: 11, color: "text-weaker", wrap: true, w: 720 }),
             ui.col({ gap: 6 }, [
                 ui.text("TEAMS", SMALL),
                 ...(project.teams.length ? project.teams.map((team) => {
