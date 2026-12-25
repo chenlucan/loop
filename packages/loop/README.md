@@ -1,6 +1,6 @@
 # Loop
 
-Run many role-based OpenCode agents on schedules. Each agent has a role file, a task, inputs, an output file, an interval, a model, and its own git worktree. See [DESIGN.md](DESIGN.md) for how it works.
+Run teams of role-based OpenCode agents on a project's board. Each agent has a role file, a task, inputs, an output file, an interval, a model, and its own git worktree. See [DESIGN.md](DESIGN.md) for how it works.
 
 ## Requirements
 
@@ -19,27 +19,30 @@ Click an agent's card to open its conversation in OpenCode's conversation view a
 
 ## Quick start
 
+A **project** is what you build (a repository and its purpose and design files). A **team** is who builds it (agents with roles and a mission). The **board** holds the project's work items, which agents take, finish, block on and propose.
+
 ```bash
 cd packages/loop
 
-# 1. A project is a git repo plus the files that describe its purpose and design.
+# 1. A project: a git repo plus the files that describe its purpose and design.
 node src/cli.ts project create momentum --repo ~/code/momentum \
   --context docs/vision.md,docs/architecture.md --model github-copilot/claude-sonnet-5.5
 
-# 2. One CEO every hour, twenty quant developers every 30 minutes.
-#    Role files roles/CEO.md and roles/quant-dev.md are created in the repo if missing; edit them.
-node src/cli.ts agent add momentum --role CEO --every 60
-node src/cli.ts agent add momentum --role quant-dev --count 20 --every 30
+# 2. Launch a team: one lead every hour, twenty quant developers every 30 minutes, and the work they start with
+#    (work.txt: one item per line, "title :: detail").
+node src/cli.ts team create momentum research --mission "Find signals worth trading" \
+  --member lead:1:60 --member quant-dev:20:30 --items work.txt
 
-# 3. Try one agent by hand.
-node src/cli.ts agent run quant-dev-1
+# 3. Add more work at any time, and see where things stand.
+node src/cli.ts item add momentum "Risk report :: daily drawdown and exposure" --team research
+node src/cli.ts board momentum
 
 # 4. Start the server and the web UI at http://127.0.0.1:7420 (or use the desktop app above),
 #    then turn the scheduler on with the switch in the header.
 node src/cli.ts serve
 ```
 
-In the web UI, click any agent to change its role file, task, inputs, output, interval or model, run it now, pause it, and read its output, last reply and past runs.
+Leads, reviewers and read-only roles (CEO, CTO, PM...) plan: they read the board and propose items. Everyone else takes the next open item for their team on each run and reports it done, in progress or blocked. In the desktop app, Home shows the project's progress, the board, the teams and costs; click any agent or item to open its conversation.
 
 ## Where things go
 

@@ -18,7 +18,7 @@ Loop is built on [OpenCode](https://github.com/anomalyco/opencode), the open sou
 | **Model** | Any model from any provider OpenCode supports, switchable at any time |
 | **Permissions** | `readonly` (for roles such as CEO, lawyer, reviewer), `builder`, or `full` |
 
-Agents claim a task before starting it, so two agents don't do the same work, and each run sees what its teammates recently did.
+**Project, team, board.** A project is what you build: a repository and its purpose and design files. A team is who builds it: agents with roles and a shared mission, launched, paused and measured together. The board is the project's pre-defined work: leads and reviewers plan it, the others take the next item on each run and report it done, in progress or blocked. Loop is watched by progress (items finished, blockers, cost per item, per team and per project), not by reading chats, though every conversation is one click away.
 
 ## Get started
 
@@ -34,9 +34,10 @@ cd packages/loop
 node src/cli.ts project create momentum --repo ~/code/momentum \
   --context docs/vision.md,docs/architecture.md
 
-# One CEO every hour, twenty quant developers every 30 minutes.
-node src/cli.ts agent add momentum --role CEO --every 60
-node src/cli.ts agent add momentum --role quant-dev --count 20 --every 30
+# Launch a team: one lead every hour, twenty quant developers every 30 minutes,
+# and the work they start with (one item per line, "title :: detail").
+node src/cli.ts team create momentum research --mission "Find signals worth trading" \
+  --member lead:1:60 --member quant-dev:20:30 --items work.txt
 
 # Start the server and web UI at http://127.0.0.1:7420, then turn the scheduler on.
 node src/cli.ts serve
