@@ -7,6 +7,7 @@ import { Runner, running } from "./runner.ts"
 import { Roles } from "./roles.ts"
 import { Thread } from "./thread.ts"
 import { Scheduler } from "./scheduler.ts"
+import { GitHub } from "./github.ts"
 
 const ui = new URL("./ui.html", import.meta.url)
 
@@ -18,8 +19,11 @@ const routes: [string, RegExp, Route][] = [
     projects: Store.projects().map((project) => ({
       ...project,
       git: Loop.isGit(project.repo),
+      githubRemote: githubRemote(project.repo),
+      // Purpose-file entries that match nothing in the folder yet: shown on the project page, not refused.
+      missingFiles: project.contextFiles.filter((file) => !Runner.findsFiles(project.repo, file)),
       board: Store.progress(project.id, undefined, 7).counts,
-      teams: Store.teams(project.id).map((team) => ({ ...team, board: Store.progress(project.id, team.id, 7).counts })),
+      teams: Store.teams(project.id).map((team) => ({ ...team, board: Store.progress(project.id, team.id, 7).counts, status: Loop.teamHealth(project.id, team.id) })),
       agents: Store.agents(project.id).map(Loop.view),
     })),
     running: running.size,
@@ -65,6 +69,16 @@ const routes: [string, RegExp, Route][] = [
       ...(body.defaultModel !== undefined && { defaultModel: str(body.defaultModel) }),
       ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
     })],
+  // Tickets as GitHub issues: where they would go and as whom, and connecting or disconnecting.
+  ["GET", /^\/api\/projects\/([\w]+)\/github$/, ({ params }) => {
+    const project = Store.project(params[0]) ?? notFound()
+    return { remote: GitHub.remote(project.repo), connected: project.github, account: GitHub.account() }
+  }],
+  ["POST", /^\/api\/projects\/([\w]+)\/github$/, async ({ params, body }) => {
+    const project = Store.project(params[0]) ?? notFound()
+    if (body.enabled === false) return GitHub.disconnect(project)
+    return GitHub.connect(project)
+  }],
   // Progress for the dashboards: `?project=<id>` and `?team=<id>` narrow it (default: the whole Loop).
   ["GET", /^\/api\/progress$/, ({ url }) =>
     Loop.progress({ projectId: url.searchParams.get("project") || undefined, teamId: url.searchParams.get("team") || undefined }, Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7)))],
@@ -176,6 +190,7 @@ export function serve(port: number, options: { scheduler: boolean }) {
     }
   })
   server.listen(port, "127.0.0.1")
+  GitHub.start()
 
   return server
 }
@@ -200,6 +215,16 @@ function agentFields(body: Record<string, unknown>): Partial<Omit<Agent, "id" | 
     ...(body.itemMode !== undefined && body.itemMode !== "" && { itemMode: body.itemMode === "plan" ? ("plan" as const) : ("take" as const) }),
     ...(body.syncBeforeRun !== undefined && { syncBeforeRun: body.syncBeforeRun === true || body.syncBeforeRun === "on" || body.syncBeforeRun === "true" }),
   }
+}
+
+// A folder's GitHub repository, looked up once a minute at most (the state is polled every few seconds).
+const remotes = new Map<string, { at: number; repo: string }>()
+function githubRemote(folder: string) {
+  const cached = remotes.get(folder)
+  if (cached && Date.now() - cached.at < 60_000) return cached.repo
+  const repo = GitHub.remote(folder)
+  remotes.set(folder, { at: Date.now(), repo })
+  return repo
 }
 
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "")
