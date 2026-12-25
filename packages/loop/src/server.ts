@@ -48,6 +48,7 @@ const routes: [string, RegExp, Route][] = [
   ["POST", /^\/api\/projects$/, ({ body }) =>
     Loop.createProject({
       name: str(body.name),
+      description: str(body.description),
       repo: str(body.repo),
       baseBranch: str(body.baseBranch),
       contextFiles: list(body.contextFiles),
@@ -56,6 +57,7 @@ const routes: [string, RegExp, Route][] = [
     })],
   ["PATCH", /^\/api\/projects\/([\w]+)$/, ({ params, body }) =>
     Loop.updateProject(params[0], {
+      ...(body.description !== undefined && { description: str(body.description) }),
       ...(body.contextFiles !== undefined && { contextFiles: list(body.contextFiles) }),
       ...(body.defaultModel !== undefined && { defaultModel: str(body.defaultModel) }),
       ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
@@ -93,7 +95,7 @@ const routes: [string, RegExp, Route][] = [
     Loop.updateTeam(params[0], { ...(body.name !== undefined && { name: str(body.name) }), ...(body.mission !== undefined && { mission: str(body.mission) }) })],
   ["POST", /^\/api\/teams\/([\w]+)\/(pause|resume)$/, ({ params }) => Loop.setTeamEnabled(params[0], params[1] === "resume")],
   ["DELETE", /^\/api\/teams\/([\w]+)$/, ({ params }) => Loop.deleteTeam(params[0])],
-  ["DELETE", /^\/api\/projects\/([\w]+)$/, ({ params }) => (Store.deleteProject(params[0]), { ok: true })],
+  ["DELETE", /^\/api\/projects\/([\w]+)$/, ({ params }) => Loop.deleteProject(params[0])],
   ["POST", /^\/api\/projects\/([\w]+)\/agents$/, ({ params, body }) =>
     Loop.addAgents(params[0], {
       role: str(body.role),
