@@ -1,0 +1,176 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import { existsSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { home, Store, type Agent } from "./store.ts"
+import { Loop } from "./loop.ts"
+import { Runner, running } from "./runner.ts"
+import { Roles } from "./roles.ts"
+import { Thread } from "./thread.ts"
+import { Scheduler } from "./scheduler.ts"
+
+const ui = new URL("./ui.html", import.meta.url)
+
+type Route = (input: { params: string[]; body: Record<string, unknown>; url: URL }) => unknown
+
+// Method + path pattern → handler. Path params are the regex groups.
+const routes: [string, RegExp, Route][] = [
+  ["GET", /^\/api\/state$/, () => ({
+    projects: Store.projects().map((project) => ({ ...project, agents: Store.agents(project.id).map(Loop.view) })),
+    running: running.size,
+    scheduler: { available: schedulerAvailable, enabled: schedulerAvailable && Scheduler.enabled() },
+  })],
+  ["PUT", /^\/api\/scheduler$/, ({ body }) => {
+    if (!schedulerAvailable) throw new Error("This Loop server was started without a scheduler")
+    Scheduler.setEnabled(body.enabled === true)
+    return { enabled: Scheduler.enabled() }
+  }],
+  ["GET", /^\/api\/models$/, () => Loop.models()],
+  // Dashboard figures: `?project=<id>` (default all) and `?days=<n>` (default 7, at most 365).
+  ["GET", /^\/api\/metrics$/, ({ url }) =>
+    Store.metrics(url.searchParams.get("project") || undefined, Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7)))],
+  // Work claims. Agents call POST themselves (the prompt gives them the command); 409 means another
+  // agent holds the key, so pick other work.
+  ["GET", /^\/api\/projects\/([\w]+)\/claims$/, ({ params }) => Store.claims(params[0])],
+  ["POST", /^\/api\/claims$/, ({ body }) => {
+    const agent = Store.agent(str(body.agent)) ?? notFound()
+    const key = str(body.key).toLowerCase()
+    if (!key) throw new Error("key is required: the file, ticket or topic you will work on")
+    const result = Store.claim(agent.projectId, agent.id, key, str(body.task) || key)
+    if (result.ok) return { ok: true, key }
+    const holder = Store.agent(result.heldBy)
+    throw new ClaimConflict(`${holder ? Runner.label(holder) : result.heldBy} already claimed "${key}" (${result.task}). Pick other work.`)
+  }],
+  ["POST", /^\/api\/projects$/, ({ body }) =>
+    Loop.createProject({
+      name: str(body.name),
+      repo: str(body.repo),
+      baseBranch: str(body.baseBranch),
+      contextFiles: list(body.contextFiles),
+      rolesDir: str(body.rolesDir),
+      defaultModel: str(body.defaultModel),
+    })],
+  ["PATCH", /^\/api\/projects\/([\w]+)$/, ({ params, body }) =>
+    Loop.updateProject(params[0], {
+      ...(body.contextFiles !== undefined && { contextFiles: list(body.contextFiles) }),
+      ...(body.defaultModel !== undefined && { defaultModel: str(body.defaultModel) }),
+      ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
+    })],
+  ["DELETE", /^\/api\/projects\/([\w]+)$/, ({ params }) => (Store.deleteProject(params[0]), { ok: true })],
+  ["POST", /^\/api\/projects\/([\w]+)\/agents$/, ({ params, body }) =>
+    Loop.addAgents(params[0], {
+      role: str(body.role),
+      count: Number(body.count ?? 1),
+      ...agentFields(body),
+    })],
+  ["GET", /^\/api\/agents\/([\w]+)$/, ({ params }) => {
+    const agent = Store.agent(params[0]) ?? notFound()
+    const project = Store.project(agent.projectId)!
+    return {
+      ...Loop.view(agent),
+      runs: Store.runs(agent.id, 30),
+      roleText: Roles.read(agent.repo, agent.roleFile),
+      workspacePath: Runner.workspace(project, agent),
+      sessionID: Runner.sessionID(agent),
+    }
+  }],
+  // Saves the agent's role file. Other agents with the same role file see the change on their next run.
+  ["PUT", /^\/api\/agents\/([\w]+)\/role$/, ({ params, body }) => {
+    const agent = Store.agent(params[0]) ?? notFound()
+    if (typeof body.text !== "string") throw new Error("text is required")
+    Roles.write(agent.repo, agent.roleFile, body.text)
+    return { ok: true, sharedWith: Store.agents(agent.projectId).filter((other) => other.roleFile === agent.roleFile).length }
+  }],
+  ["PATCH", /^\/api\/agents\/([\w]+)$/, ({ params, body }) => {
+    const agent = Store.updateAgent(params[0], agentFields(body)) ?? notFound()
+    Runner.refreshAgentConfig(agent)
+    return agent
+  }],
+  ["DELETE", /^\/api\/agents\/([\w]+)$/, ({ params }) => (Store.deleteAgent(params[0]), { ok: true })],
+  ["POST", /^\/api\/agents\/([\w]+)\/run$/, ({ params }) => {
+    const agent = Store.agent(params[0]) ?? notFound()
+    if (running.has(agent.id)) throw new Error(`${agent.name} is already running`)
+    Runner.run(agent).catch((error) => console.error(`[loop] ${agent.name}:`, error))
+    return { started: true }
+  }],
+  ["GET", /^\/api\/agents\/([\w]+)\/thread$/, ({ params }) => Thread.read(params[0])],
+  ["POST", /^\/api\/agents\/([\w]+)\/message$/, ({ params, body }) => Thread.send(params[0], str(body.text))],
+  ["POST", /^\/api\/agents\/([\w]+)\/stop$/, ({ params }) => Runner.stop(params[0])],
+  ["POST", /^\/api\/agents\/([\w]+)\/sync$/, ({ params }) => Loop.syncFromBase(params[0])],
+  ["GET", /^\/api\/agents\/([\w]+)\/changes$/, ({ params }) => Loop.changes(params[0])],
+  ["POST", /^\/api\/agents\/([\w]+)\/merge$/, ({ params }) => Loop.mergeToBase(params[0])],
+  ["GET", /^\/api\/agents\/([\w]+)\/output$/, ({ params }) => ({ text: Loop.output(params[0]) ?? notFound() })],
+  ["GET", /^\/api\/runs\/([\w]+)\/log$/, ({ params }) => {
+    const file = path.join(home, "runs", `${params[0]}.jsonl`)
+    return { text: existsSync(file) ? readFileSync(file, "utf8") : "" }
+  }],
+]
+
+let schedulerAvailable = false
+
+export function serve(port: number, options: { scheduler: boolean }) {
+  schedulerAvailable = options.scheduler
+  Runner.serverPort = port
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost")
+    if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(readFileSync(ui))
+      return
+    }
+    const match = routes
+      .map(([method, pattern, handler]) => ({ method, handler, found: url.pathname.match(pattern) }))
+      .find((route) => route.method === req.method && route.found)
+    if (!match?.found) return send(res, 404, { error: "Not found" })
+    try {
+      const body = req.method === "GET" ? {} : await readBody(req)
+      send(res, 200, await match.handler({ params: match.found.slice(1), body, url }))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      send(res, message === "Not found" ? 404 : error instanceof ClaimConflict ? 409 : 400, { error: message })
+    }
+  })
+  server.listen(port, "127.0.0.1")
+  return server
+}
+
+function agentFields(body: Record<string, unknown>): Partial<Omit<Agent, "id" | "projectId" | "createdAt">> {
+  return {
+    ...(body.name !== undefined && { name: str(body.name) }),
+    ...(body.role !== undefined && { role: str(body.role) }),
+    ...(body.roleFile !== undefined && { roleFile: str(body.roleFile) }),
+    ...(body.task !== undefined && { task: str(body.task) }),
+    ...(body.inputs !== undefined && { inputs: list(body.inputs) }),
+    ...(body.output !== undefined && { output: str(body.output) }),
+    ...(body.intervalMinutes !== undefined && { intervalMinutes: Math.max(0, Number(body.intervalMinutes) || 0) }),
+    ...(body.model !== undefined && { model: str(body.model) }),
+    ...(body.workspace !== undefined && { workspace: body.workspace === "repo" ? ("repo" as const) : ("worktree" as const) }),
+    ...(body.enabled !== undefined && { enabled: Boolean(body.enabled) }),
+    ...(body.triggerAfter !== undefined && { triggerAfter: list(body.triggerAfter) }),
+    // An empty value (the add dialog's "from the role") leaves the role default.
+    ...(body.permissions !== undefined && body.permissions !== "" && { permissions: body.permissions === "readonly" || body.permissions === "full" ? body.permissions : ("builder" as const) }),
+    // Forms send "on" for a ticked checkbox; JSON callers send booleans.
+    ...(body.syncBeforeRun !== undefined && { syncBeforeRun: body.syncBeforeRun === true || body.syncBeforeRun === "on" || body.syncBeforeRun === "true" }),
+  }
+}
+
+const str = (value: unknown) => (typeof value === "string" ? value.trim() : "")
+
+// Accepts an array or a comma/newline separated string.
+const list = (value: unknown) =>
+  (Array.isArray(value) ? value.map(String) : str(value).split(/[\n,]/)).map((item) => item.trim()).filter(Boolean)
+
+class ClaimConflict extends Error {}
+
+function notFound(): never {
+  throw new Error("Not found")
+}
+
+async function readBody(req: IncomingMessage) {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(chunk as Buffer)
+  const text = Buffer.concat(chunks).toString("utf8")
+  return text ? (JSON.parse(text) as Record<string, unknown>) : {}
+}
+
+function send(res: ServerResponse, status: number, value: unknown) {
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value ?? null))
+}

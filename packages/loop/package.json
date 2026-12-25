@@ -1,0 +1,17 @@
+{
+  "name": "@opencode/loop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Loop: run many role-based OpenCode agents on schedules",
+  "bin": {
+    "loop": "./src/cli.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts serve",
+    "loop": "node src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

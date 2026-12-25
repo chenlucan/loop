@@ -374,6 +374,13 @@
         "typescript": "catalog:",
       },
     },
+    "packages/loop": {
+      "name": "@opencode/loop",
+      "version": "0.1.0",
+      "bin": {
+        "loop": "./src/cli.ts",
+      },
+    },
     "packages/merman": {
       "name": "@opencode/merman",
       "version": "2.6.7",
@@ -1510,6 +1517,8 @@
     "@opencode/legacy": ["@opencode/legacy@workspace:services/legacy"],
 
     "@opencode/locale": ["@opencode/locale@workspace:packages/locale"],
+
+    "@opencode/loop": ["@opencode/loop@workspace:packages/loop"],
 
     "@opencode/merman": ["@opencode/merman@workspace:packages/merman"],
 

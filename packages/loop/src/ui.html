@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1b1b1a; --muted: #6b6b66; --line: #e2e2dc;
+    --accent: #2f5bd3; --ok: #1f7a4d; --bad: #b3261e; --run: #a45a00; --chip: #efefea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151515; --panel: #1e1e1d; --text: #ececea; --muted: #9b9b95; --line: #30302e;
+      --accent: #7c9cff; --ok: #5cc28e; --bad: #ff7a70; --run: #f0a84a; --chip: #2a2a28; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
+  header .stat { color: var(--muted); }
+  header .spacer { flex: 1; }
+  main { padding: 20px 24px 80px; max-width: 1400px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
+  textarea { min-height: 70px; resize: vertical; }
+  label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
+  .project { margin-bottom: 28px; }
+  .project-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+  .project-head h2 { margin: 0; font-size: 16px; }
+  .project-head .meta { color: var(--muted); font-size: 12px; }
+  .project-head .spacer { flex: 1; }
+  .group-title { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin: 14px 0 6px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+  .card:hover { border-color: var(--accent); }
+  .card.selected { outline: 2px solid var(--accent); }
+  .card .top { display: flex; align-items: center; gap: 8px; }
+  .card .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .line { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.done { background: var(--ok); } .dot.failed { background: var(--bad); } .dot.running { background: var(--run); animation: pulse 1s infinite; }
+  .dot.paused { background: transparent; border: 2px solid var(--muted); }
+  .dot.stopped { background: var(--muted); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .chip { display: inline-block; background: var(--chip); border-radius: 10px; padding: 0 7px; font-size: 11px; color: var(--muted); }
+  aside { position: fixed; top: 0; right: 0; bottom: 0; width: min(680px, 100vw); background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 20px 40px; transform: translateX(100%); transition: transform .15s; z-index: 3; }
+  aside.open { transform: none; box-shadow: -8px 0 24px rgba(0,0,0,.12); }
+  aside h2 { margin: 0; font-size: 17px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 16px 0 10px; }
+  .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 480px; overflow: auto; margin: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td, th { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
+  .muted { color: var(--muted); }
+  .error { color: var(--bad); white-space: pre-wrap; }
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); width: min(520px, 92vw); padding: 18px 20px; }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  dialog h3 { margin: 0 0 6px; }
+  .empty { background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; padding: 28px; text-align: center; color: var(--muted); }
+  .thread { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 330px); min-height: 240px; overflow-y: auto; padding: 4px 2px 8px; }
+  .msg { padding: 8px 11px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; max-width: 92%; }
+  .msg .who { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+  .msg.you { align-self: flex-end; background: var(--accent); color: #fff; }
+  .msg.you .who { color: rgba(255,255,255,.75); }
+  .msg.agent { align-self: flex-start; background: var(--bg); border: 1px solid var(--line); }
+  .msg.sched { align-self: stretch; max-width: none; padding: 2px 4px; color: var(--muted); font-size: 12px; }
+  .msg.sched pre { max-height: 240px; }
+  .tool { font-size: 12px; padding: 1px 4px; }
+  .tool summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool pre { margin-top: 4px; max-height: 220px; }
+  .event, .typing { font-size: 12px; text-align: center; }
+  .composer { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 6px; }
+  .composer textarea { min-height: 60px; }
+  .switch { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; margin: 0; cursor: pointer; }
+  .switch input { width: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0 22px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .tile .k { color: var(--muted); font-size: 12px; }
+  .tile .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .dash h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 20px 0 8px; }
+  .dash table { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .dash td.num, .dash th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 10px; background: var(--accent); border-radius: 3px; min-width: 2px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 6px; display: none; z-index: 5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Loop</h1>
+  <span class="stat" id="stat"></span>
+  <span class="spacer"></span>
+  <label id="schedSwitch" class="switch" title="Run agents on their schedules"><input type="checkbox" onchange="setScheduler(this.checked)"> <span id="schedLabel">Scheduler</span></label>
+  <button id="viewBtn" onclick="toggleView()">Dashboard</button>
+  <button class="primary" onclick="openProjectDialog()">New project</button>
+</header>
+<main id="fleet"></main>
+<main id="dashboard" hidden></main>
+<aside id="panel"></aside>
+
+<dialog id="projectDialog">
+  <form method="dialog" onsubmit="createProject(event)">
+    <h3>New project</h3>
+    <label>Name</label><input name="name" required placeholder="quant-research">
+    <label>Git repository path</label><input name="repo" required placeholder="/Users/me/code/strategy">
+    <label>Project files: purpose and design (paths relative to the repo, one per line)</label>
+    <textarea name="contextFiles" placeholder="docs/vision.md&#10;docs/architecture.md"></textarea>
+    <label>Default model</label><select name="defaultModel" class="models"></select>
+    <div class="actions"><button type="submit" class="primary">Create</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="agentDialog">
+  <form method="dialog" onsubmit="addAgents(event)">
+    <h3>Add agents</h3>
+    <input type="hidden" name="projectId">
+    <div class="row">
+      <div><label>Role (reads roles/&lt;role&gt;.md)</label><input name="role" required placeholder="quant-dev"></div>
+      <div style="flex:.4"><label>How many</label><input name="count" type="number" min="1" max="200" value="1"></div>
+    </div>
+    <div class="row">
+      <div style="flex:.5"><label>Run every (minutes, 0 = by hand)</label><input name="intervalMinutes" type="number" min="0" value="60"></div>
+      <div><label>Model</label><select name="model" class="models"></select></div>
+    </div>
+    <label>What to do each run (empty: follow the role file)</label><textarea name="task"></textarea>
+    <label>Inputs to read (one per line)</label><textarea name="inputs" style="min-height:44px"></textarea>
+    <label>Also run after new output from (agent names or roles, comma separated)</label><input name="triggerAfter" placeholder="for example: quant-dev">
+    <label>Workspace</label>
+    <select name="workspace"><option value="worktree">Own git worktree and branch (no conflicts)</option><option value="repo">Shared repository folder</option></select>
+    <label>Permissions</label>
+    <select name="permissions"><option value="">From the role (read-only for CEO, CTO, BD, lawyer…; builder otherwise)</option><option value="readonly">Read-only</option><option value="builder">Builder</option><option value="full">Full (OpenCode defaults)</option></select>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px"><input type="checkbox" name="syncBeforeRun" style="width:auto"> Sync from base before each run (worktree only)</label>
+    <div class="actions"><button type="submit" class="primary">Add</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="settingsDialog">
+  <form method="dialog" onsubmit="saveSettings(event)">
+    <h3>Project settings</h3>
+    <input type="hidden" name="id">
+    <div class="muted" id="settingsRepo" style="font-size:12px"></div>
+    <label>Project files: purpose and design (paths relative to the repo, one per line)</label>
+    <textarea name="contextFiles"></textarea>
+    <label>Base branch (new worktrees start here)</label><input name="baseBranch">
+    <label>Default model (used by agents with no model of their own)</label><select name="defaultModel" class="models"></select>
+    <div class="actions"><button type="submit" class="primary">Save</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+  </form>
+</dialog>
+<div id="toast"></div>
+
+<script>
+let state = { projects: [] }
+let models = []
+let selected = null
+let tab = "output"
+let detail = null
+
+const $ = (sel) => document.querySelector(sel)
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || res.statusText)
+  return data
+}
+
+function toast(text) {
+  const el = $("#toast"); el.textContent = text; el.style.display = "block"
+  clearTimeout(toast.t); toast.t = setTimeout(() => (el.style.display = "none"), 3500)
+}
+
+function ago(ms) {
+  const s = Math.round((Date.now() - ms) / 1000)
+  if (s < 60) return `${s}s ago`
+  if (s < 3600) return `${Math.round(s / 60)}m ago`
+  return `${Math.round(s / 3600)}h ago`
+}
+function until(ms) {
+  const s = Math.round((ms - Date.now()) / 1000)
+  if (s <= 0) return "due now"
+  if (s < 3600) return `in ${Math.ceil(s / 60)}m`
+  return `in ${(s / 3600).toFixed(1)}h`
+}
+const status = (a) => (a.running ? "running" : !a.enabled ? "paused" : a.lastRun?.status ?? "idle")
+
+let view = "fleet"
+let dashDays = 7
+let dashProject = ""
+
+function toggleView() {
+  view = view === "fleet" ? "dashboard" : "fleet"
+  $("#fleet").hidden = view !== "fleet"
+  $("#dashboard").hidden = view !== "dashboard"
+  $("#viewBtn").textContent = view === "fleet" ? "Dashboard" : "Team"
+  if (view === "dashboard") renderDashboard()
+}
+
+const money = (n) => "$" + (n >= 1 ? n.toFixed(2) : n.toFixed(4))
+const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n)
+const rate = (r) => r.runs - r.running ? Math.round((100 * r.done) / (r.runs - r.running)) + "%" : "–"
+
+// Runs, success, cost, tokens and time per project, agent and model, from Loop's run records.
+async function renderDashboard() {
+  const query = new URLSearchParams({ days: String(dashDays), ...(dashProject && { project: dashProject }) })
+  let m
+  try { m = await api("GET", `/api/metrics?${query}`) } catch (err) { $("#dashboard").innerHTML = `<p class="error">${esc(err.message)}</p>`; return }
+  const t = m.totals
+  const maxCost = Math.max(...m.daily.map((d) => d.cost), 0.000001)
+  const rows = (items, first) => items.map((r) => `<tr><td>${first(r)}</td><td class="num">${r.runs}</td><td class="num">${rate(r)}</td><td class="num">${r.failed}</td><td class="num">${money(r.cost)}</td><td class="num">${compact(r.tokensIn)} / ${compact(r.tokensOut)}</td><td class="num">${r.avgSeconds ?? "–"}s</td></tr>`).join("")
+  const head = (first) => `<tr><th>${first}</th><th class="num">Runs</th><th class="num">Success</th><th class="num">Failed</th><th class="num">Cost</th><th class="num">Tokens in / out</th><th class="num">Avg time</th></tr>`
+  $("#dashboard").innerHTML = `<div class="dash">
+    <div class="row" style="justify-content:flex-start;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0;font-size:18px;flex:none">Dashboard</h2>
+      <select style="width:auto" onchange="dashProject=this.value;renderDashboard()"><option value="">All projects</option>${state.projects.map((p) => `<option value="${p.id}" ${p.id === dashProject ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+      <select style="width:auto" onchange="dashDays=Number(this.value);renderDashboard()">${[1, 7, 30, 90].map((d) => `<option value="${d}" ${d === dashDays ? "selected" : ""}>Last ${d} day${d === 1 ? "" : "s"}</option>`).join("")}</select>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Runs</div><div class="v">${t.runs}</div></div>
+      <div class="tile"><div class="k">Success rate</div><div class="v">${rate(t)}</div></div>
+      <div class="tile"><div class="k">Cost</div><div class="v">${money(t.cost)}</div></div>
+      <div class="tile"><div class="k">Tokens in / out</div><div class="v">${compact(t.tokensIn)} / ${compact(t.tokensOut)}</div></div>
+      <div class="tile"><div class="k">Average run</div><div class="v">${t.avgSeconds ?? "–"}s</div></div>
+      <div class="tile"><div class="k">Failed / stopped</div><div class="v">${t.failed} / ${t.stopped}</div></div>
+    </div>
+    <h3>By agent</h3><table>${head("Agent")}${rows(m.agents, (r) => `${esc(r.name)} <span class="muted">${esc(r.role)}</span>`)}</table>
+    <h3>By model</h3><table>${head("Model")}${rows(m.models, (r) => esc(r.model))}</table>
+    <h3>Cost by day</h3><table><tr><th>Day</th><th class="num">Runs</th><th class="num">Cost</th><th style="width:50%"></th></tr>
+      ${m.daily.map((d) => `<tr><td>${esc(d.day)}</td><td class="num">${d.runs}</td><td class="num">${money(d.cost)}</td><td><div class="bar" style="width:${(100 * d.cost) / maxCost}%"></div></td></tr>`).join("") || `<tr><td colspan="4" class="muted">No runs in this period.</td></tr>`}</table>
+  </div>`
+}
+
+async function refresh() {
+  try { state = await api("GET", "/api/state") } catch (e) { $("#stat").textContent = "Loop server unreachable"; return }
+  const agents = state.projects.flatMap((p) => p.agents)
+  $("#stat").textContent = `${state.projects.length} projects · ${agents.length} agents · ${state.running} running`
+  const sw = $("#schedSwitch"), box = sw.querySelector("input")
+  sw.hidden = !state.scheduler.available
+  box.checked = state.scheduler.enabled
+  $("#schedLabel").textContent = state.scheduler.enabled ? "Scheduler on" : "Scheduler paused"
+  renderFleet()
+  // The dashboard's figures move slowly: refresh them every fifth poll (about 15 s).
+  refresh.tick = (refresh.tick ?? 0) + 1
+  if (view === "dashboard" && refresh.tick % 5 === 0) renderDashboard()
+  if (selected) loadDetail(false)
+}
+
+// Only touch the DOM when the markup changed, so a poll never swallows a click in progress.
+function renderFleet() {
+  const html = fleetHtml()
+  if (html === renderFleet.last) return
+  renderFleet.last = html
+  $("#fleet").innerHTML = html
+}
+
+function fleetHtml() {
+  if (!state.projects.length) return `<div class="empty">No projects yet. Create one to start adding agents.</div>`
+  return state.projects.map((p) => {
+    const roles = [...new Set(p.agents.map((a) => a.role))]
+    return `<section class="project">
+      <div class="project-head">
+        <h2>${esc(p.name)}</h2>
+        <span class="meta">${esc(p.repo)} · base ${esc(p.baseBranch)} · ${p.agents.length} agents${p.contextFiles.length ? " · " + p.contextFiles.map(esc).join(", ") : ""}</span>
+        <span class="spacer"></span>
+        <button onclick="openAgentDialog('${p.id}')">Add agents</button>
+        <button onclick="openSettingsDialog('${p.id}')">Settings</button>
+        <button class="danger" onclick="deleteProject('${p.id}', '${esc(p.name)}')">Delete</button>
+      </div>
+      ${p.agents.length ? roles.map((role) => `
+        <div class="group-title">${esc(role)} · ${p.agents.filter((a) => a.role === role).length}</div>
+        <div class="grid">${p.agents.filter((a) => a.role === role).map(card).join("")}</div>`).join("")
+      : `<div class="empty">No agents. Add a role such as CEO or quant-dev.</div>`}
+    </section>`
+  }).join("")
+}
+
+function card(a) {
+  const s = status(a)
+  const last = a.lastRun ? `${a.lastRun.status} ${ago(a.lastRun.startedAt)}` : "never run"
+  const next = a.running ? "running now" : a.nextRunAt ? until(a.nextRunAt) : !a.enabled ? "paused" : a.triggerAfter.length ? "on trigger" : "by hand"
+  return `<div class="card ${selected === a.id ? "selected" : ""}" onclick="select('${a.id}')">
+    <div class="top"><span class="dot ${s}"></span><span class="name">${esc(a.name)} <span class="muted" style="font-weight:400">${esc(a.shortID)}</span></span><span class="chip">${a.intervalMinutes ? "every " + a.intervalMinutes + "m" : a.triggerAfter.length ? "on trigger" : "manual"}</span></div>
+    <div class="line">${esc(a.model || "project default model")} · ${esc({ readonly: "read-only", builder: "builder", full: "full access" }[a.permissions] ?? "")}</div>
+    <div class="line">Last: ${esc(last)} · Next: ${esc(next)}</div>
+    ${a.triggerAfter.length ? `<div class="line">Also after: ${esc(a.triggerAfter.join(", "))}</div>` : ""}
+    ${a.workingOn ? `<div class="line" style="color:var(--text)" title="${esc(a.workingOn)}">▸ ${esc(a.workingOn)}</div>` : ""}
+  </div>`
+}
+
+async function select(id) { selected = id; tab = "chat"; threadKey = ""; renderFleet(); await loadDetail(true) }
+
+async function loadDetail(full) {
+  const before = detail && `${detail.running}:${detail.lastRun?.id}:${detail.lastRun?.status}`
+  try { detail = await api("GET", `/api/agents/${selected}`) } catch { closePanel(); return }
+  if (full) {
+    renderPanel()
+    loadTab()
+    return
+  }
+  // Light refresh: keep the form as the user is editing it; reload the tab only when a run started or ended.
+  $("#panelStatus").innerHTML = statusLine(detail)
+  $("#runBtn").disabled = detail.running
+  $("#stopBtn").hidden = !detail.running
+  const changed = before !== `${detail.running}:${detail.lastRun?.id}:${detail.lastRun?.status}`
+  if (tab === "chat" && (changed || detail.running)) return loadThread()
+  if (changed && tab !== "settings") loadTab()
+}
+
+function statusLine(a) {
+  const s = status(a)
+  return `<span class="dot ${s}" style="display:inline-block"></span> ${s}${a.lastRun ? ` · last run ${ago(a.lastRun.startedAt)}` : ""}${a.nextRunAt && !a.running ? ` · next ${until(a.nextRunAt)}` : ""}`
+}
+
+function permissionOptions(current) {
+  const options = { readonly: "Read-only: reads everything, writes only its output file, no commands", builder: "Builder: may edit and run commands, not OpenCode config", full: "Full: OpenCode's own defaults, no Loop rules" }
+  return Object.entries(options).map(([value, label]) => `<option value="${value}" ${value === current ? "selected" : ""}>${label}</option>`).join("")
+}
+function modelOptions(current) {
+  const list = current && !models.includes(current) ? [current, ...models] : models
+  return `<option value="">Default (OpenCode's choice)</option>` + list.map((m) => `<option ${m === current ? "selected" : ""}>${esc(m)}</option>`).join("")
+}
+
+function renderPanel() {
+  const a = detail
+  $("#panel").classList.add("open")
+  $("#panel").innerHTML = `
+    <div class="row"><h2>${esc(a.name)} <span class="muted" style="font-weight:400;font-size:14px">${esc(a.shortID)} · ${esc(a.role)}</span></h2><span style="flex:none"><button onclick="closePanel()">Close</button></span></div>
+    <div class="muted" id="panelStatus">${statusLine(a)}</div>
+    <div class="actions">
+      <button class="primary" id="runBtn" onclick="runNow()" ${a.running ? "disabled" : ""}>Run now</button>
+      <button class="danger" id="stopBtn" onclick="stopRun()" ${a.running ? "" : "hidden"}>Stop</button>
+      <button onclick="toggleEnabled()">${a.enabled ? "Pause" : "Resume"}</button>
+      ${a.workspace === "worktree" ? `<button onclick="syncFromBase()" title="Merge the project's base branch into this agent's branch">Sync from base</button>` : ""}
+      <button class="danger" onclick="deleteAgent()">Delete</button>
+    </div>
+    <div class="tabs">
+      ${["chat", "settings", "output", "runs", ...(a.workspace === "worktree" ? ["changes"] : []), "role"].map((t) => `<button class="${t === tab ? "on" : ""}" onclick="setTab('${t}')">${{ chat: "Conversation", settings: "Settings", output: "Output file", runs: "Runs", changes: "Changes", role: "Role file" }[t]}</button>`).join("")}
+    </div>
+    <div id="tabBody"></div>`
+}
+
+function settingsHtml(a) {
+  return `<form onsubmit="saveAgent(event)">
+      <div class="row">
+        <div><label>Role</label><input name="role" value="${esc(a.role)}"></div>
+        <div><label>Role file</label><input name="roleFile" value="${esc(a.roleFile)}"></div>
+      </div>
+      <div class="row">
+        <div style="flex:.5"><label>Run every (minutes)</label><input name="intervalMinutes" type="number" min="0" value="${a.intervalMinutes}"></div>
+        <div><label>Model</label><select name="model">${modelOptions(a.model)}</select></div>
+      </div>
+      <label>What to do each run</label><textarea name="task" placeholder="Empty: follow the role file">${esc(a.task)}</textarea>
+      <label>Inputs (one per line)</label><textarea name="inputs" style="min-height:44px">${esc(a.inputs.join("\n"))}</textarea>
+      <div class="row">
+        <div><label>Output file</label><input name="output" value="${esc(a.output)}"></div>
+        <div><label>Workspace</label><select name="workspace"><option value="worktree" ${a.workspace === "worktree" ? "selected" : ""}>Own worktree</option><option value="repo" ${a.workspace === "repo" ? "selected" : ""}>Shared repo</option></select></div>
+      </div>
+      <label>Also run after new output from (agent names or roles, comma separated)</label>
+      <input name="triggerAfter" value="${esc(a.triggerAfter.join(", "))}" placeholder="for example: quant-dev">
+      <label>Permissions</label>
+      <select name="permissions">${permissionOptions(a.permissions)}</select>
+      ${a.workspace === "worktree" ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px"><input type="checkbox" name="syncBeforeRun" style="width:auto" ${a.syncBeforeRun ? "checked" : ""}> Sync from base before each run</label>` : ""}
+      <div class="actions"><button type="submit" class="primary">Save</button></div>
+    </form>
+    <div class="muted" style="font-size:12px">Agent ID: ${esc(a.shortID)} (commits carry "Loop-Agent: ${esc(a.name)} ${esc(a.shortID)}")<br>Folder: ${esc(a.workspacePath)}<br>Repository: ${esc(a.repo)}<br>OpenCode session: ${esc(a.sessionID)}</div>`
+}
+
+let threadKey = ""
+
+// The conversation: the agent's OpenCode session, newest at the bottom, with a box to steer it.
+async function loadThread() {
+  const body = $("#tabBody")
+  if (!body || tab !== "chat") return
+  if (!$("#thread")) {
+    body.innerHTML = `<div id="thread" class="thread"><div class="muted">Loading conversation…</div></div>
+      <form class="composer" onsubmit="sendMessage(event)">
+        <textarea id="composer" placeholder="Message ${esc(detail.name)}… (⌘↩ to send)" onkeydown="if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) this.form.requestSubmit()"></textarea>
+        <div class="row"><span class="muted" id="composerHint" style="font-size:12px"></span><span style="flex:none"><button class="primary" type="submit">Send</button></span></div>
+      </form>`
+    threadKey = ""
+  }
+  $("#composerHint").textContent = detail.running ? "Running: your message joins the current run." : "Idle: sending starts a run with your message."
+  let items
+  try { items = await api("GET", `/api/agents/${detail.id}/thread`) } catch (err) { $("#thread").innerHTML = `<p class="error">${esc(err.message)}</p>`; return }
+  const key = JSON.stringify(items.map((i) => [i.kind, i.status, (i.text || i.detail || "").length]))
+  if (key === threadKey) return
+  threadKey = key
+  const el = $("#thread"), atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  el.innerHTML = items.length ? items.map(threadItem).join("") + (detail.running ? `<div class="muted typing">${esc(detail.name)} is working…</div>` : "")
+    : `<div class="muted">No conversation yet. Run the agent or send it a message.</div>`
+  if (atBottom || !el.dataset.seen) el.scrollTop = el.scrollHeight
+  el.dataset.seen = "1"
+}
+
+function threadItem(i) {
+  const when = i.time ? new Date(i.time).toLocaleString() : ""
+  if (i.kind === "user" && i.scheduled) return `<details class="msg sched"><summary>Scheduled run · ${esc(when)}</summary><pre>${esc(i.text)}</pre></details>`
+  if (i.kind === "user") return `<div class="msg you"><div class="who">You · ${esc(when)}</div>${esc(i.text)}</div>`
+  if (i.kind === "assistant") return `<div class="msg agent"><div class="who">${esc(detail.name)}</div>${markdown(i.text)}</div>`
+  if (i.kind === "tool") return `<details class="tool"><summary><span class="dot ${i.status === "completed" ? "done" : i.status === "error" ? "failed" : "running"}" style="display:inline-block"></span> ${esc(i.name)} <span class="muted">${esc(i.detail)}</span></summary>${i.output ? `<pre>${esc(i.output)}</pre>` : ""}</details>`
+  return `<div class="muted event">${esc(i.text)}</div>`
+}
+
+// Just enough markdown for agent replies: code, bold and bullets. Everything is escaped first.
+function markdown(text) {
+  return esc(text)
+    .replace(/`([^`\n]+)`/g, '<code style="background:var(--chip);padding:0 3px;border-radius:3px">$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/^- /gm, "• ")
+}
+
+async function sendMessage(e) {
+  e.preventDefault()
+  const box = $("#composer"), text = box.value.trim()
+  if (!text) return
+  try {
+    const r = await api("POST", `/api/agents/${selected}/message`, { text })
+    box.value = ""
+    toast(r.delivered === "live" ? "Sent into the current run" : "Started a run with your message")
+    setTimeout(() => loadDetail(false), 600)
+  } catch (err) { toast(err.message) }
+}
+
+function setTab(t) { tab = t; renderPanel(); loadTab() }
+
+async function loadTab() {
+  const a = detail, body = $("#tabBody")
+  if (!body) return
+  if (tab === "chat") return loadThread()
+  if (tab === "settings") { body.innerHTML = settingsHtml(a); return }
+  if (tab === "output") {
+    const { text } = await api("GET", `/api/agents/${a.id}/output`)
+    body.innerHTML = text ? `<pre>${esc(text)}</pre>` : `<div class="muted">No output yet. It appears at ${esc(a.output)} after the first run.</div>`
+  }
+  if (tab === "reply") {
+    const r = a.lastRun
+    body.innerHTML = r ? `${r.notes ? `<p class="muted">${esc(r.notes)}</p>` : ""}${r.error ? `<p class="error">${esc(r.error)}</p>` : ""}<pre>${esc(r.reply || "(no reply)")}</pre>` : `<div class="muted">No runs yet.</div>`
+  }
+  if (tab === "runs") {
+    body.innerHTML = a.runs.length ? `<table><tr><th>Started</th><th>Status</th><th>Time</th><th>Model</th><th>Cost</th><th>Tokens</th></tr>
+      ${a.runs.map((r) => `<tr class="click" onclick="showLog('${r.id}')"><td>${new Date(r.startedAt).toLocaleString()}</td><td>${r.status}</td>
+      <td>${r.finishedAt ? Math.round((r.finishedAt - r.startedAt) / 1000) + "s" : "…"}</td><td>${esc(r.model || "default")}</td>
+      <td>$${r.cost.toFixed(4)}</td><td>${r.tokensIn}/${r.tokensOut}</td></tr>`).join("")}</table><div id="log"></div>`
+      : `<div class="muted">No runs yet.</div>`
+  }
+  if (tab === "changes") {
+    const c = await api("GET", `/api/agents/${a.id}/changes`)
+    body.innerHTML = !c.commits.length && !c.patch
+      ? `<div class="muted">${esc(c.branch)} has nothing that ${esc(c.base)} doesn't.</div>`
+      : `<div class="muted" style="font-size:12px;margin-bottom:6px">${esc(c.branch)} → ${esc(c.base)} · ${c.commits.length} commit${c.commits.length === 1 ? "" : "s"}</div>
+        <table>${c.commits.map((x) => `<tr><td><code>${esc(x.hash)}</code></td><td>${esc(x.subject)}</td><td class="muted">${esc(x.when)}</td></tr>`).join("")}</table>
+        <label>Files</label><pre>${esc(c.stat)}</pre>
+        <label>Diff${c.truncated ? " (cut at 200 KB)" : ""}</label><pre>${diffHtml(c.patch)}</pre>
+        <div class="actions"><button class="primary" onclick="mergeToBase('${esc(c.branch)}', '${esc(c.base)}', ${c.commits.length})">Merge into ${esc(c.base)}…</button></div>`
+  }
+  if (tab === "role") {
+    // The poll reloads tabs only when a run starts or ends; don't overwrite unsaved edits then.
+    if (body.querySelector("#roleText")?.dataset.dirty) return
+    const shared = state.projects.flatMap((p) => p.agents).filter((x) => x.projectId === a.projectId && x.roleFile === a.roleFile).length
+    body.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px">${esc(a.roleFile)} in ${esc(a.repo)}${shared > 1 ? ` · used by ${shared} agents` : ""}</div>
+      <textarea id="roleText" style="min-height:360px;font:12px/1.5 ui-monospace,Menlo,monospace" oninput="this.dataset.dirty=1">${esc(a.roleText)}</textarea>
+      <div class="actions"><button class="primary" onclick="saveRole()">Save role file</button></div>`
+  }
+}
+
+async function saveRole() {
+  const el = $("#roleText")
+  try {
+    const res = await api("PUT", `/api/agents/${selected}/role`, { text: el.value })
+    delete el.dataset.dirty
+    toast(res.sharedWith > 1 ? `Saved. ${res.sharedWith} agents use this role file.` : "Saved")
+    detail.roleText = el.value
+  } catch (err) { toast(err.message) }
+}
+
+async function showLog(runId) {
+  const { text } = await api("GET", `/api/runs/${runId}/log`)
+  const lines = text.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+  const shown = lines.map((e) => {
+    if (e.type === "text") return `💬 ${e.part.text}`
+    if (e.type === "tool_use" || e.part?.type === "tool") return `🔧 ${e.part.tool ?? e.type} ${JSON.stringify(e.part.state?.input ?? "").slice(0, 300)}`
+    if (e.type === "step_finish") return `— step done (${e.part.reason}, $${Number(e.part.cost ?? 0).toFixed(4)})`
+    if (e.type === "error") return `❌ ${e.error?.message}`
+    return null
+  }).filter(Boolean)
+  $("#log").innerHTML = `<label>Run log</label><pre>${esc(shown.join("\n\n") || "(empty log)")}</pre>`
+}
+
+function formData(form) { return Object.fromEntries(new FormData(form).entries()) }
+
+async function saveAgent(e) {
+  e.preventDefault()
+  const data = formData(e.target)
+  // An unticked checkbox is missing from form data; send it explicitly.
+  if (e.target.syncBeforeRun) data.syncBeforeRun = e.target.syncBeforeRun.checked
+  try { await api("PATCH", `/api/agents/${selected}`, data); toast("Saved"); await refresh(); await loadDetail(true) } catch (err) { toast(err.message) }
+}
+async function runNow() {
+  try { await api("POST", `/api/agents/${selected}/run`); toast("Started"); setTimeout(refresh, 500) } catch (err) { toast(err.message) }
+}
+function diffHtml(patch) {
+  return patch.split("\n").map((line) => {
+    const color = line.startsWith("+") && !line.startsWith("+++") ? "var(--ok)" : line.startsWith("-") && !line.startsWith("---") ? "var(--bad)" : line.startsWith("@@") ? "var(--accent)" : ""
+    return color ? `<span style="color:${color}">${esc(line)}</span>` : esc(line)
+  }).join("\n")
+}
+async function mergeToBase(branch, base, commits) {
+  if (!confirm(`Merge ${commits} commit${commits === 1 ? "" : "s"} from ${branch} into ${base}?\n\nThis changes ${base} in the project's checkout. Other agents see it after Sync from base.`)) return
+  try {
+    const r = await api("POST", `/api/agents/${selected}/merge`)
+    toast(r.merged ? `Merged into ${r.base} (now ${r.head})` : `Nothing to merge`)
+    loadTab()
+  } catch (err) { toast(err.message) }
+}
+async function syncFromBase() {
+  try {
+    const r = await api("POST", `/api/agents/${selected}/sync`)
+    toast(r.changed ? `Merged ${r.commits} commit${r.commits === 1 ? "" : "s"} from ${r.base} (now ${r.head})` : `Already up to date with ${r.base}`)
+  } catch (err) { toast(err.message) }
+}
+async function setScheduler(on) {
+  try { await api("PUT", "/api/scheduler", { enabled: on }); toast(on ? "Scheduler on: agents run on their schedules" : "Scheduler paused: only manual runs and messages"); refresh() } catch (err) { toast(err.message) }
+}
+async function stopRun() {
+  try { await api("POST", `/api/agents/${selected}/stop`); toast("Stopping…") } catch (err) { toast(err.message) }
+}
+async function toggleEnabled() {
+  await api("PATCH", `/api/agents/${selected}`, { enabled: !detail.enabled }); await refresh(); await loadDetail(true)
+}
+async function deleteAgent() {
+  if (!confirm(`Delete ${detail.name}? Its worktree and branch stay on disk.`)) return
+  await api("DELETE", `/api/agents/${selected}`); closePanel(); refresh()
+}
+async function deleteProject(id, name) {
+  if (!confirm(`Delete project ${name} and all its agents? Worktrees and branches stay on disk.`)) return
+  await api("DELETE", `/api/projects/${id}`); if (selected) closePanel(); refresh()
+}
+function closePanel() { selected = null; detail = null; $("#panel").classList.remove("open"); renderFleet() }
+
+function fillModels() { document.querySelectorAll("select.models").forEach((s) => (s.innerHTML = modelOptions(s.value))) }
+function openProjectDialog() { fillModels(); $("#projectDialog").showModal() }
+function openAgentDialog(projectId) {
+  const p = state.projects.find((x) => x.id === projectId)
+  fillModels()
+  const d = $("#agentDialog"); d.querySelector("[name=projectId]").value = projectId
+  d.querySelector("[name=model]").innerHTML = modelOptions(p?.defaultModel)
+  d.showModal()
+}
+function openSettingsDialog(projectId) {
+  const p = state.projects.find((x) => x.id === projectId)
+  const d = $("#settingsDialog"), f = d.querySelector("form")
+  f.id.value = p.id
+  f.contextFiles.value = p.contextFiles.join("\n")
+  f.baseBranch.value = p.baseBranch
+  f.defaultModel.innerHTML = modelOptions(p.defaultModel)
+  $("#settingsRepo").textContent = `${p.name} · ${p.repo}`
+  d.showModal()
+}
+async function saveSettings(e) {
+  e.preventDefault()
+  const data = formData(e.target)
+  try { await api("PATCH", `/api/projects/${data.id}`, data); e.target.closest("dialog").close(); toast("Saved"); refresh() } catch (err) { toast(err.message) }
+}
+async function createProject(e) {
+  e.preventDefault()
+  try { await api("POST", "/api/projects", formData(e.target)); e.target.closest("dialog").close(); e.target.reset(); refresh() } catch (err) { toast(err.message) }
+}
+async function addAgents(e) {
+  e.preventDefault()
+  const data = formData(e.target)
+  try {
+    const added = await api("POST", `/api/projects/${data.projectId}/agents`, data)
+    e.target.closest("dialog").close(); e.target.reset(); toast(`Added ${added.length} agent${added.length === 1 ? "" : "s"}`); refresh()
+  } catch (err) { toast(err.message) }
+}
+
+api("GET", "/api/models").then((list) => { models = list }).catch(() => {})
+refresh()
+setInterval(refresh, 3000)
+</script>
+</body>
+</html>

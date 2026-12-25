@@ -1,0 +1,363 @@
+import { spawn, execFile, execFileSync, type ChildProcess } from "node:child_process"
+import { appendFileSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { createInterface } from "node:readline"
+import { home, Store, type Agent, type Project } from "./store.ts"
+import { Roles } from "./roles.ts"
+
+const opencode = process.env.LOOP_OPENCODE ?? "opencode"
+const timeoutMs = Number(process.env.LOOP_RUN_TIMEOUT_MIN ?? 30) * 60_000
+
+// Agent ids with a run in flight in this process; the scheduler and "run now" share it.
+export const running = new Set<string>()
+
+// Called after a run whose output file changed; the scheduler uses it for event triggers.
+export const outputChanged = new Set<(agent: Agent) => void>()
+
+// The `opencode run` process of each running agent, and whether the user asked it to stop.
+const inFlight = new Map<string, { child: ChildProcess; stopped: boolean }>()
+
+export const Runner = {
+  // The port of the Loop server this process serves, for the claim command in prompts; 0 when the
+  // runner runs without a server (`loop agent run`), where agents can't claim.
+  serverPort: 0,
+
+  sessionID: (agent: Agent) => `ses_loop_${agent.id}`,
+
+  // The OpenCode agent that carries this agent's permission rules, or none for "full" (OpenCode's defaults).
+  opencodeAgent: (agent: Agent) => (agent.permissions === "full" ? undefined : `loop-${agent.name}`),
+
+  // Rewrites the agent's permission file now if its folder exists (it is created on the first run otherwise),
+  // so a profile change applies to messages typed in OpenCode before the next Loop run.
+  refreshAgentConfig(agent: Agent) {
+    const project = Store.project(agent.projectId)
+    if (!project) return
+    const cwd = Runner.workspace(project, agent)
+    if (existsSync(cwd)) writeAgentConfig(agent, cwd)
+  },
+
+  // The agent's short, permanent ID, shown next to its name and written into its commits: "#5f61aa".
+  shortID: (agent: Agent) => `#${agent.id.slice(0, 6)}`,
+
+  label: (agent: Agent) => `${agent.name} ${Runner.shortID(agent)}`,
+
+  // The "Working on: …" line agents start each reply with, so the fleet view shows current work.
+  // Only its first sentence: agents often keep explaining on the same line.
+  workingOn: (reply: string) =>
+    (reply.match(/^[*_\s]*Working on[*_]*:?[*_]*\s*(.+)$/im)?.[1] ?? "").replace(/[*_]+$/, "").split(/(?<=[^.\s])\.\s|[,;]\s(?=planned|because|since)/)[0].trim(),
+
+  // Every agent's latest output is copied here after its run, so agents in separate worktrees can read each other.
+  sharedOutputs: (project: Project) => path.join(home, "projects", project.name, "out"),
+
+  workspace: (project: Project, agent: Agent) =>
+    agent.workspace === "repo" ? agent.repo : path.join(home, "worktrees", project.name, agent.name),
+
+  branch: (project: Project, agent: Agent) => `loop/${project.name}/${agent.name}`,
+
+  // Merges `base` into the worktree at `cwd`. A conflict aborts the merge and throws, leaving the worktree unchanged.
+  mergeBase(cwd: string, base: string) {
+    const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim()
+    if (git("status", "--porcelain")) throw new Error(`uncommitted changes in ${cwd}`)
+    const before = git("rev-parse", "HEAD")
+    try {
+      git("merge", "--no-edit", base)
+    } catch {
+      const conflicts = git("diff", "--name-only", "--diff-filter=U")
+      git("merge", "--abort")
+      throw new Error(`merging ${base} conflicts in: ${conflicts.split("\n").join(", ") || "unknown files"}`)
+    }
+    const after = git("rev-parse", "HEAD")
+    return { changed: before !== after, commits: Number(git("rev-list", "--count", `${before}..${after}`)), head: after.slice(0, 7) }
+  },
+
+  // Stops a running agent: interrupts its OpenCode session (the work happens in the background service, not in the
+  // `opencode run` client), then ends the client. The run is recorded as stopped.
+  stop(agentId: string) {
+    const entry = inFlight.get(agentId)
+    if (!entry) throw new Error("This agent isn't running")
+    if (entry.stopped) return { stopping: true }
+    entry.stopped = true
+    const kill = () => entry.child.exitCode === null && entry.child.kill("SIGTERM")
+    const timer = setTimeout(kill, 5_000)
+    execFile(opencode, ["api", "POST", `/api/session/ses_loop_${agentId}/interrupt`], { timeout: 10_000 }, () => {
+      clearTimeout(timer)
+      kill()
+    })
+    return { stopping: true }
+  },
+
+  // `message` makes this a chat run: the user's message replaces the scheduled prompt. `reason` is noted on the run.
+  async run(agent: Agent, options: { message?: string; reason?: string } = {}) {
+    const project = Store.project(agent.projectId)
+    if (!project) throw new Error(`Project ${agent.projectId} not found`)
+    if (running.has(agent.id)) throw new Error(`${agent.name} is already running`)
+    running.add(agent.id)
+    const previous = Store.lastRun(agent.id)
+    // An agent with no model of its own uses the project's default; with neither, OpenCode picks.
+    const model = agent.model || project.defaultModel
+    const run = Store.startRun(agent.id, model)
+    const log = createWriteStream(path.join(home, "runs", `${run.id}.jsonl`))
+    const result = { texts: [] as string[], cost: 0, tokensIn: 0, tokensOut: 0, errors: [] as string[] }
+    let changed = false
+    const notes: string[] = [...(options.message ? ["Message from you."] : []), ...(options.reason ? [options.reason] : [])]
+    try {
+      const cwd = prepareWorkspace(project, agent)
+      if (agent.workspace === "worktree") setCommitAuthor(agent, cwd)
+      mkdirSync(Runner.sharedOutputs(project), { recursive: true })
+      const opencodeAgent = writeAgentConfig(agent, cwd)
+      // A failed sync doesn't stop the run: the agent works on its branch as it was and is told why.
+      if (agent.workspace === "worktree" && agent.syncBeforeRun) {
+        try {
+          const sync = Runner.mergeBase(cwd, project.baseBranch)
+          notes.push(sync.changed ? `Merged ${sync.commits} commit${sync.commits === 1 ? "" : "s"} from ${project.baseBranch} before this run.` : `Already up to date with ${project.baseBranch}.`)
+        } catch (error) {
+          notes.push(`Sync from ${project.baseBranch} skipped: ${error instanceof Error ? error.message : error}.`)
+        }
+      }
+      const exitCode = await new Promise<number>((resolve, reject) => {
+        const child = spawn(
+          opencode,
+          [
+            "run",
+            "--format",
+            "json",
+            "--auto",
+            "--session",
+            Runner.sessionID(agent),
+            "--title",
+            `Loop: ${project.name}/${agent.name}`,
+            ...(model ? ["--model", model] : []),
+            ...(opencodeAgent ? ["--agent", opencodeAgent] : []),
+            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes),
+          ],
+          { cwd, stdio: ["ignore", "pipe", "pipe"] },
+        )
+        inFlight.set(agent.id, { child, stopped: false })
+        const timer = setTimeout(() => {
+          result.errors.push(`Timed out after ${timeoutMs / 60_000} minutes`)
+          child.kill("SIGTERM")
+        }, timeoutMs)
+        createInterface({ input: child.stdout }).on("line", (line) => {
+          log.write(line + "\n")
+          readEvent(line, result)
+        })
+        const stderr: string[] = []
+        child.stderr.on("data", (chunk) => stderr.push(String(chunk)))
+        child.on("error", reject)
+        child.on("close", (code) => {
+          clearTimeout(timer)
+          if (code !== 0 && result.errors.length === 0) result.errors.push(stderr.join("").trim().slice(-2000) || `opencode exited with ${code}`)
+          resolve(code ?? 1)
+        })
+      })
+      changed = publishOutput(project, agent, cwd)
+      const stopped = inFlight.get(agent.id)?.stopped ?? false
+      const failed = exitCode !== 0 || result.errors.length > 0
+      Store.finishRun(run.id, {
+        status: stopped ? "stopped" : failed ? "failed" : "done",
+        cost: result.cost,
+        tokensIn: result.tokensIn,
+        tokensOut: result.tokensOut,
+        reply: result.texts.at(-1) ?? "",
+        error: stopped ? "" : result.errors.join("\n"),
+        notes: [...notes, ...(stopped ? ["Stopped by you."] : [])].join("\n"),
+      })
+    } catch (error) {
+      Store.finishRun(run.id, {
+        status: "failed",
+        cost: result.cost,
+        tokensIn: result.tokensIn,
+        tokensOut: result.tokensOut,
+        reply: result.texts.at(-1) ?? "",
+        error: error instanceof Error ? error.message : String(error),
+        notes: notes.join("\n"),
+      })
+    } finally {
+      log.end()
+      inFlight.delete(agent.id)
+      running.delete(agent.id)
+    }
+    const finished = Store.run(run.id)!
+    if (changed && finished.status === "done") outputChanged.forEach((listener) => listener(agent))
+    return finished
+  },
+}
+
+// Commits made in the agent's own worktree carry its name and ID as author, so `git log --author='#5f61aa'` finds
+// them after a merge. Uses per-worktree git config, which needs the repository's worktreeConfig extension.
+function setCommitAuthor(agent: Agent, cwd: string) {
+  const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" })
+  git("config", "extensions.worktreeConfig", "true")
+  git("config", "--worktree", "user.name", `${agent.name} (Loop ${Runner.shortID(agent)})`)
+  git("config", "--worktree", "user.email", `loop-${agent.id.slice(0, 6)}@agents.loop`)
+}
+
+function prepareWorkspace(project: Project, agent: Agent) {
+  const cwd = Runner.workspace(project, agent)
+  if (agent.workspace === "repo" || existsSync(cwd)) return cwd
+  mkdirSync(path.dirname(cwd), { recursive: true })
+  const git = (...args: string[]) => execFileSync("git", ["-C", agent.repo, ...args], { encoding: "utf8", stdio: "pipe" })
+  git("worktree", "prune")
+  const branch = Runner.branch(project, agent)
+  const exists = git("branch", "--list", branch).trim() !== ""
+  if (exists) git("worktree", "add", cwd, branch)
+  if (!exists) git("worktree", "add", "-b", branch, cwd, project.baseBranch)
+  return cwd
+}
+
+// What other agents have claimed, and for agents that can run commands, how to claim before starting:
+// two agents started at the same moment can't see each other's reports, but the server answers
+// claims one at a time, so the second one learns at once.
+function claimsSection(project: Project, agent: Agent) {
+  const others = Store.claims(project.id).filter((claim) => claim.agentId !== agent.id)
+  const names = new Map(Store.agents(project.id).map((a) => [a.id, Runner.label(a)]))
+  const list = others.length ? others.map((c) => `- ${c.key}: ${names.get(c.agentId) ?? c.agentId} (${c.task})`).join("\n") : "- (none)"
+  const canClaim = agent.permissions !== "readonly" && Runner.serverPort > 0
+  const how = canClaim
+    ? [
+        "Before you start work, claim it with one key: the main file, ticket or topic, in lowercase, for example a file path. Run:",
+        `curl -s -X POST http://127.0.0.1:${Runner.serverPort}/api/claims -H 'content-type: application/json' -d '{"agent":"${agent.id}","key":"<key>","task":"<a few words>"}'`,
+        "If the answer is an error saying another agent already claimed it, don't do that work: pick something else and claim that. A new claim replaces your earlier one.",
+      ].join("\n")
+    : "Don't start work another agent has claimed."
+  return `## Work claimed by other agents\n\n${list}\n\n${how}`
+}
+
+// Writes the OpenCode agent file that carries this agent's permission rules and returns its OpenCode agent ID.
+// "full" writes none and removes a stale one. The file lives in the agent's folder (OpenCode reads agents from
+// `.opencode/agents/`) and is hidden from git so agents never commit it. Rules are last-match-wins.
+function writeAgentConfig(agent: Agent, cwd: string) {
+  const id = Runner.opencodeAgent(agent) ?? `loop-${agent.name}`
+  const file = path.join(cwd, ".opencode", "agents", `${id}.md`)
+  if (agent.permissions === "full") {
+    rmSync(file, { force: true })
+    return undefined
+  }
+  const rules =
+    agent.permissions === "readonly"
+      ? [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "read", resource: "*", effect: "allow" },
+          // Context files and other agents' outputs live outside the worktree.
+          { action: "external_directory", resource: "*", effect: "allow" },
+          { action: "webfetch", resource: "*", effect: "allow" },
+          { action: "websearch", resource: "*", effect: "allow" },
+          { action: "skill", resource: "*", effect: "allow" },
+          { action: "edit", resource: agent.output, effect: "allow" },
+        ]
+      : [
+          { action: "*", resource: "*", effect: "allow" },
+          // An agent that could edit its own permission file could lift its own limits.
+          { action: "edit", resource: ".opencode/**", effect: "deny" },
+        ]
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(
+    file,
+    [
+      "---",
+      `description: ${JSON.stringify(`Loop agent ${agent.name} (${agent.permissions})`)}`,
+      "mode: primary",
+      "permissions:",
+      ...rules.map((rule) => `  - { action: ${JSON.stringify(rule.action)}, resource: ${JSON.stringify(rule.resource)}, effect: ${JSON.stringify(rule.effect)} }`),
+      "---",
+      `Generated by Loop for ${agent.name}. Loop rewrites this file before every run.`,
+      "",
+    ].join("\n"),
+  )
+  hideFromGit(cwd, ".opencode/agents/loop-*.md")
+  return id
+}
+
+function hideFromGit(cwd: string, pattern: string) {
+  const common = execFileSync("git", ["-C", cwd, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim()
+  const exclude = path.join(path.resolve(cwd, common), "info", "exclude")
+  const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : ""
+  if (current.split("\n").includes(pattern)) return
+  mkdirSync(path.dirname(exclude), { recursive: true })
+  appendFileSync(exclude, `${current && !current.endsWith("\n") ? "\n" : ""}${pattern}\n`)
+}
+
+// The session already holds the agent's full brief from earlier runs, so a chat message only restates the limits.
+function buildChatPrompt(project: Project, agent: Agent, cwd: string, message: string) {
+  return [
+    `Message from your human lead:\n\n${message}`,
+    [
+      `(You are ${Runner.label(agent)}. Work only in ${cwd}.`,
+      agent.permissions === "readonly" ? "You are read-only: you can write only your output file and cannot run commands." : `End commit messages with: Loop-Agent: ${Runner.label(agent)}`,
+      `If your work changes your report, update ${agent.output}. Start your reply with "Working on: " and the ticket, PR, file or topic.)`,
+    ].join(" "),
+  ].join("\n\n")
+}
+
+function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[]) {
+  const absolute = (file: string) => path.resolve(project.repo, file)
+  const since = lastStartedAt ? `Your previous run started ${Math.round((Date.now() - lastStartedAt) / 60_000)} minutes ago.` : "This is your first run."
+  const schedule = agent.intervalMinutes > 0 ? `You run every ${agent.intervalMinutes} minutes.` : "You run when started by hand."
+  const list = (files: string[]) => (files.length ? files.map((file) => `- ${absolute(file)}`).join("\n") : "- (none)")
+  return [
+    `You are "${agent.name}" (agent ID ${Runner.shortID(agent)}), an agent with the role "${agent.role}" in the project "${project.name}". ${schedule} ${since}${notes.length ? ` ${notes.join(" ")}` : ""}`,
+    `## Your role\n\n${Roles.read(project.repo, agent.roleFile) || `(Role file ${agent.roleFile} is empty.)`}`,
+    `## Project context: read these first\n\n${list(project.contextFiles)}`,
+    `## Inputs for you\n\n${list(agent.inputs)}`,
+    `## Other agents' latest outputs\n\nOne file per agent, named after the agent: ${Runner.sharedOutputs(project)}`,
+    claimsSection(project, agent),
+    `## Task for this run\n\n${agent.task || "Follow the \"Each run\" section of your role."}`,
+    [
+      "## Where you work",
+      "",
+      `Your working folder is ${cwd}. Make changes only there.`,
+      agent.permissions === "readonly"
+        ? "You are read-only: you can read any file, but you can write only your output file, and you cannot run commands. Don't try to commit; Loop collects your output file after the run."
+        : agent.workspace === "worktree"
+          ? `It is your own git worktree on branch ${Runner.branch(project, agent)}. Commit your changes there. Never push, and never change other branches.`
+          : "It is the shared repository folder. Other agents may work here too, so keep changes small.",
+      ...(agent.permissions === "readonly" ? [] : [`End every commit message with the trailer line: Loop-Agent: ${Runner.label(agent)}`]),
+      `Write or update your output file ${agent.output} (relative to your working folder) on every run. Start it with the heading "# ${Runner.label(agent)}". It replaces your previous report, so keep it complete and current.`,
+      "Finish with a short reply. Its first line must be \"Working on: \" followed by the ticket, PR, file or topic you worked on, then say what you did and what you plan next.",
+    ].join("\n"),
+  ].join("\n\n")
+}
+
+type Totals = { texts: string[]; cost: number; tokensIn: number; tokensOut: number; errors: string[] }
+
+function readEvent(line: string, totals: Totals) {
+  const event = parseJson(line)
+  if (!event) return
+  if (event.type === "text" && typeof event.part?.text === "string") totals.texts.push(event.part.text)
+  if (event.type === "step_finish") {
+    const tokens = event.part?.tokens
+    totals.cost += Number(event.part?.cost ?? 0)
+    totals.tokensIn += Number(tokens?.input ?? 0) + Number(tokens?.cache?.read ?? 0) + Number(tokens?.cache?.write ?? 0)
+    totals.tokensOut += Number(tokens?.output ?? 0) + Number(tokens?.reasoning ?? 0)
+  }
+  if (event.type === "error") totals.errors.push(String(event.error?.message ?? "Unknown error"))
+}
+
+// `opencode run --format json` writes one JSON event per line.
+type Event = {
+  type?: string
+  part?: { text?: unknown; cost?: unknown; tokens?: { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } } }
+  error?: { message?: unknown }
+}
+
+function parseJson(line: string): Event | undefined {
+  if (!line.startsWith("{")) return undefined
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
+
+// Copies the agent's output file to the shared folder; returns whether its content changed.
+function publishOutput(project: Project, agent: Agent, cwd: string) {
+  const source = path.resolve(cwd, agent.output)
+  if (!existsSync(source)) return false
+  const dir = Runner.sharedOutputs(project)
+  const target = path.join(dir, `${agent.name}.md`)
+  const next = readFileSync(source, "utf8")
+  if (existsSync(target) && readFileSync(target, "utf8") === next) return false
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(target, next)
+  return true
+}
