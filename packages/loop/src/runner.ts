@@ -2,7 +2,7 @@ import { spawn, execFile, execFileSync, type ChildProcess } from "node:child_pro
 import { appendFileSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { createInterface } from "node:readline"
-import { home, Store, type Agent, type Project } from "./store.ts"
+import { home, Store, type Agent, type Item, type ItemStatus, type Project } from "./store.ts"
 import { Roles } from "./roles.ts"
 
 const opencode = process.env.LOOP_OPENCODE ?? "opencode"
@@ -70,6 +70,28 @@ export const Runner = {
     return { changed: before !== after, commits: Number(git("rev-list", "--count", `${before}..${after}`)), head: after.slice(0, 7) }
   },
 
+  // Reads the board lines of a finished run's reply: "Item: done|blocked|in progress — note" for the item the run
+  // worked on, and up to five "New item: title :: detail" proposals, added to the agent's team.
+  applyReport(agent: Agent, item: Item | undefined, reply: string) {
+    const report = Runner.readReport(reply)
+    if (item && report.status) Store.updateItem(item.id, { status: report.status, result: report.note, ...(report.status === "doing" ? { agentId: agent.id } : {}) }, agent.id)
+    const titles = new Set(Store.items(agent.projectId).filter((i) => i.status !== "done").map((i) => i.title.toLowerCase()))
+    for (const proposal of report.proposals.filter((p) => !titles.has(p.title.toLowerCase())).slice(0, 5))
+      Store.createItem({ projectId: agent.projectId, teamId: agent.teamId, createdBy: agent.id, ...proposal })
+  },
+
+  readReport(reply: string) {
+    const clean = (text: string) => text.replace(/^[*_`\s]+|[*_`\s]+$/g, "")
+    const line = reply.match(/^[*_\s>-]*Item[*_]*\s*:[*_]*\s*(done|blocked|in progress|doing)\b[*_]*\s*(?:[—–:-]\s*)?(.*)$/im)
+    const word = line?.[1].toLowerCase()
+    const status: ItemStatus | undefined = word === "done" ? "done" : word === "blocked" ? "blocked" : word ? "doing" : undefined
+    const proposals = [...reply.matchAll(/^[*_\s>-]*New item[*_]*\s*:[*_]*\s*(.+)$/gim)].map((m) => {
+      const [title, ...detail] = clean(m[1]).split(" :: ")
+      return { title: clean(title).slice(0, 200), detail: detail.join(" :: ").trim() }
+    }).filter((p) => p.title)
+    return { status, note: clean(line?.[2] ?? "").slice(0, 1000), proposals }
+  },
+
   // Stops a running agent: interrupts its OpenCode session (the work happens in the background service, not in the
   // `opencode run` client), then ends the client. The run is recorded as stopped.
   stop(agentId: string) {
@@ -100,6 +122,13 @@ export const Runner = {
     const result = { texts: [] as string[], cost: 0, tokensIn: 0, tokensOut: 0, errors: [] as string[] }
     let changed = false
     const notes: string[] = [...(options.message ? ["Message from you."] : []), ...(options.reason ? [options.reason] : [])]
+    // The board item this run works on: a scheduled run of a "take" agent picks one up; a chat continues it.
+    const item = options.message
+      ? Store.items(project.id).find((i) => i.agentId === agent.id && i.status === "doing")
+      : agent.itemMode === "take"
+        ? Store.takeItem(agent)
+        : undefined
+    if (item) notes.push(`Work item: ${item.title}.`)
     try {
       const cwd = prepareWorkspace(project, agent)
       if (agent.workspace === "worktree") setCommitAuthor(agent, cwd)
@@ -128,7 +157,7 @@ export const Runner = {
             `Loop: ${project.name}/${agent.name}`,
             ...(model ? ["--model", model] : []),
             ...(opencodeAgent ? ["--agent", opencodeAgent] : []),
-            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes),
+            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes, item),
           ],
           { cwd, stdio: ["ignore", "pipe", "pipe"] },
         )
@@ -178,6 +207,7 @@ export const Runner = {
       running.delete(agent.id)
     }
     const finished = Store.run(run.id)!
+    if (finished.status === "done") Runner.applyReport(agent, item, finished.reply)
     if (changed && finished.status === "done") outputChanged.forEach((listener) => listener(agent))
     return finished
   },
@@ -221,6 +251,35 @@ function claimsSection(project: Project, agent: Agent) {
       ].join("\n")
     : "Don't start work another agent has claimed."
   return `## Work claimed by other agents\n\n${list}\n\n${how}`
+}
+
+// The agent's team, its mission and teammates.
+function teamSection(project: Project, agent: Agent) {
+  const team = Store.team(agent.teamId)
+  if (!team) return ""
+  const mates = Store.agents(project.id).filter((a) => a.teamId === team.id && a.id !== agent.id)
+  const roles = [...new Set(mates.map((a) => a.role))].map((role) => `${mates.filter((a) => a.role === role).length} ${role}`).join(", ")
+  return `## Your team: ${team.name}\n\n${team.mission || "(No mission written yet.)"}\n\nTeammates: ${roles || "none"}.`
+}
+
+// The project's board: the item this run works on, what else is open, and how to report.
+function boardSection(project: Project, agent: Agent, item: Item | undefined) {
+  const names = new Map(Store.agents(project.id).map((a) => [a.id, Runner.label(a)]))
+  const open = Store.items(project.id).filter((i) => i.status !== "done" && i.id !== item?.id)
+  const done = Store.items(project.id).filter((i) => i.status === "done").sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
+  const show = (i: Item) => `- [${i.status}] ${i.title}${i.agentId ? ` (${names.get(i.agentId) ?? "unassigned"})` : ""}${i.status === "blocked" && i.result ? `: blocked because ${i.result}` : ""}`
+  const mine = item
+    ? `### Your work item\n\n**${item.title}**${item.detail ? `\n\n${item.detail}` : ""}${item.result ? `\n\nWhere it stands: ${item.result}` : ""}\n\nWork on this item. When you finish your reply, add one line saying where it stands:\n- \`Item: done — <what you delivered>\` when it is complete,\n- \`Item: in progress — <where it stands>\` to keep it for your next run,\n- \`Item: blocked — <what is in the way>\` when you can't go on without help.`
+    : agent.itemMode === "take"
+      ? "### Your work item\n\nThe board has no open item for you. Follow your role and task, and propose items for what should be done next."
+      : "### Your part\n\nYou don't take items yourself: review the board, check finished work, and propose the items the team should do next."
+  return [
+    `## Project board (${open.length} open, ${done.length} done)`,
+    mine,
+    `### Open items\n\n${open.slice(0, 30).map(show).join("\n") || "- (none)"}${open.length > 30 ? `\n- …and ${open.length - 30} more` : ""}`,
+    `### Recently done\n\n${done.slice(0, 8).map((i) => `- ${i.title}${i.result ? `: ${i.result}` : ""}`).join("\n") || "- (none)"}`,
+    "To propose new work for the board, add lines like `New item: <title> :: <one-sentence detail>` to your reply (at most five, only work that isn't listed already).",
+  ].join("\n\n")
 }
 
 // Writes the OpenCode agent file that carries this agent's permission rules and returns its OpenCode agent ID.
@@ -289,7 +348,7 @@ function buildChatPrompt(project: Project, agent: Agent, cwd: string, message: s
   ].join("\n\n")
 }
 
-function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[]) {
+function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[], item: Item | undefined) {
   const absolute = (file: string) => path.resolve(project.repo, file)
   const since = lastStartedAt ? `Your previous run started ${Math.round((Date.now() - lastStartedAt) / 60_000)} minutes ago.` : "This is your first run."
   const schedule = agent.intervalMinutes > 0 ? `You run every ${agent.intervalMinutes} minutes.` : "You run when started by hand."
@@ -300,8 +359,10 @@ function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt:
     `## Project context: read these first\n\n${list(project.contextFiles)}`,
     `## Inputs for you\n\n${list(agent.inputs)}`,
     `## Other agents' latest outputs\n\nOne file per agent, named after the agent: ${Runner.sharedOutputs(project)}`,
+    teamSection(project, agent),
+    boardSection(project, agent, item),
     claimsSection(project, agent),
-    `## Task for this run\n\n${agent.task || "Follow the \"Each run\" section of your role."}`,
+    `## Task for this run\n\n${item ? `Work on your item (above).${agent.task ? ` Standing instructions: ${agent.task}` : ""}` : agent.task || "Follow the \"Each run\" section of your role."}`,
     [
       "## Where you work",
       "",
