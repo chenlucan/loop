@@ -143,3 +143,16 @@ Verified:
 - Team names: any single line up to 60 characters ("Brainstorm & Research"); the GitHub label is a slug (`team:brainstorm-research`). The old check showed its error at the bottom of the dialog, under the tickets field, which read as a tickets error.
 - A team made after connecting GitHub had no label, and GitHub refuses an issue with a missing label: labels are now made on first use. Checked with the stand-in gh.
 - Model fields (New project, Edit project, New team, Add agents, Agent settings): a search box narrows the dropdown, every word must match, up to 80 shown. Checked headlessly against the live server: "claude opus" left 10 of 401 models and the dropdown listed them.
+
+## Review fixes before the PR
+
+An independent review of the 35 unpushed commits found 9 defects; fixed before pushing:
+- A sync in progress no longer overwrites a ticket changed in Loop meanwhile (it skips rows updated after it started reading GitHub).
+- A ticket deleted before or while its issue is created doesn't come back: the create is skipped, or the new issue is closed as not planned.
+- Tickets without an issue (a failed create, or made from the CLI, which doesn't sync) are filed on the next check, with their status.
+- Queued changes are sent as they happened, so two queued status changes don't post the same close twice.
+- An in-progress ticket nobody holds (imported with loop:doing) can be taken.
+- Looking up the gh account no longer blocks the server (async, cached 10 minutes).
+- Tickets sent to the API as `{ title, detail }` keep their detail.
+Checked with the stand-in gh at 0.8s a call: delete right after adding closed its issue as not planned and the ticket stayed gone; a CLI ticket was filed; marking a ticket done during a slow read kept it done and closed its issue; connect answered in 0.07s.
+Not fixed, listed in DEV.md: reconnecting after a disconnect, and a run's report overwriting a ticket changed during the run.
