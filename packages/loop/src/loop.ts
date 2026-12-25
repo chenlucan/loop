@@ -17,8 +17,8 @@ export const Loop = {
     // A git repository is best (each agent gets its own branch); a plain folder works with agents sharing it.
     if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error(`${repo} is not a folder`)
     const isGit = existsSync(path.join(repo, ".git"))
-    const missing = (input.contextFiles ?? []).filter((file) => !existsSync(path.resolve(repo, file)))
-    if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
+    const missing = (input.contextFiles ?? []).filter((file) => !Runner.findsFiles(repo, file))
+    if (missing.length) throw new Error(`Nothing in the folder matches: ${missing.join(", ")}`)
     return Store.createProject({
       name,
       description: input.description?.trim() ?? "",
@@ -42,20 +42,20 @@ export const Loop = {
         throw new Error(`Branch ${patch.baseBranch} does not exist in ${project.repo}`)
       }
     }
-    const missing = (patch.contextFiles ?? []).filter((file) => !existsSync(path.resolve(project.repo, file)))
-    if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
+    const missing = (patch.contextFiles ?? []).filter((file) => !Runner.findsFiles(project.repo, file))
+    if (missing.length) throw new Error(`Nothing in the folder matches: ${missing.join(", ")}`)
     return Store.updateProject(id, { ...patch, ...(patch.description !== undefined ? { description: patch.description.trim() } : {}) })
   },
 
   // Whether a folder is a git repository, so its agents can each have a worktree and branch.
   isGit: (folder: string) => existsSync(path.join(folder, ".git")),
 
-  // Deletes a project with its teams, agents and tasks. Agents' worktrees and branches stay in the repository.
+  // Deletes a project with its teams, agents and tickets, stopping their runs first. Agents' worktrees and branches
+  // stay in the repository.
   deleteProject(id: string) {
     const project = Store.project(id)
     if (!project) throw new Error("Not found")
-    const busy = Store.agents(project.id).find((agent) => running.has(agent.id))
-    if (busy) throw new Error(`${busy.name} is running; delete the project after its run`)
+    stopRuns(Store.agents(project.id))
     Store.deleteProject(id)
     return { ok: true }
   },
@@ -144,23 +144,23 @@ export const Loop = {
     return { team, agents: agents.length, enabled }
   },
 
-  // Deletes a team with its agents; its unfinished items go back to the board for any team.
+  // Deletes a team with its agents, stopping their runs first; its unfinished tickets go back to any team.
   deleteTeam(id: string) {
     const team = Store.team(id)
     if (!team) throw new Error("Not found")
     if (Store.teams(team.projectId).length === 1) throw new Error("A project keeps at least one team")
     const agents = Store.agents(team.projectId).filter((agent) => agent.teamId === id)
-    const busy = agents.find((agent) => running.has(agent.id))
-    if (busy) throw new Error(`${busy.name} is running; delete the team after its run`)
+    stopRuns(agents)
     for (const agent of agents) Loop.deleteAgent(agent.id)
     Store.deleteTeam(id)
     return { ok: true, agents: agents.length }
   },
 
-  // Deletes an agent; the item it was working on goes back to the board.
+  // Deletes an agent, stopping its run first; the ticket it was working on goes back to the to-do list.
   deleteAgent(id: string) {
     const agent = Store.agent(id)
     if (!agent) throw new Error("Not found")
+    stopRuns([agent])
     for (const item of Store.items(agent.projectId)) if (item.agentId === id && item.status !== "done") Store.updateItem(item.id, { status: "todo" })
     Store.deleteAgent(id)
     return { ok: true }
@@ -336,6 +336,12 @@ export const Loop = {
 }
 
 let modelCache: { at: number; list: string[] } | undefined
+
+// Stops the runs in progress of agents about to be deleted, so they spend no more tokens. Their OpenCode sessions stay;
+// an idle session costs nothing.
+function stopRuns(agents: Agent[]) {
+  for (const agent of agents) if (running.has(agent.id)) Runner.stop(agent.id)
+}
 
 // `base`, or `base-2`, `base-3`… when taken, made a valid project name.
 function freeName(base: string) {
