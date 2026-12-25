@@ -131,9 +131,18 @@ Every 10 minutes the build loop runs one iteration:
 - [ ] Agent communication within and between teams: open design question, options in DESIGN.md; the user is still thinking about it.
 - [x] Tickets are GitHub issues (user direction, 2026-12-25): opt-in per project with a GitHub remote; labels loop, loop:doing, loop:blocked, team:<name>; minute pull, immediate push through `gh`. Tested against a stand-in `gh`; not yet against a real repository.
 - [x] Management view (user feedback, 2026-12-25): team health cards on the Dashboard, "Needs you", one primary button plus ⋯ per page, compact agent cards, ticket list; unmatched purpose-file patterns save with a note.
-- [ ] Try GitHub issues on a real repository the user chooses (needs the user: which repo, and that posting there as their gh account is fine).
+- [x] GitHub issues on a real repository: LoopDev uses chenlucan/loop (user switched it on, 2026-12-25); connect runs in the background, sync every 15s.
 - [ ] Web UI: bring it in line with the desktop's management view (team cards, ticket list, GitHub switch).
-- [ ] Repackage the release Loop.app so the user's app has teams and the board (needs the user's go-ahead: it closes their running Loop window).
+- [x] Repackage the release Loop.app with teams and the board (done on the user's requests).
 - [ ] Board: reorder items (drag or up/down), edit an item's title and detail, and assign an item to a team from the board.
 - [ ] Desktop: a per-team page (its agents, items and activity), reached from the team's row on Progress.
 - [ ] OpenCode core PR 1 (needs the user: answer DESIGN.md 3b's open questions first, and say whether it targets upstream or the fork): `team` flag, Team and Member schemas and storage.
+
+### Phase 2: close the loop (ROADMAP.md, 2026-12-25)
+
+- [ ] Agents open pull requests: one branch per ticket from the base branch, the agent opens a PR with "Closes #N" through `gh`, the ticket shows its PR; a ticket is done when its PR merges.
+- [ ] Review and merge gate: reviewers review open PRs as GitHub reviews; CI must pass; per-project merge policy (a person approves, the default; or agents merge when CI passes and a reviewer approved).
+- [ ] Budgets and quiet runs: daily budget per team (pause and "Out of budget"); skip a run when the agent has no ticket and nothing changed; pause a provider's agents on credit or rate-limit errors and show it under Needs you.
+- [ ] Roles v2 and team templates: tech-lead, researcher, brainstorm, ticket-proposer roles; Product, Research and Quant research templates in New team.
+- [ ] Outcomes and a daily digest: PRs merged per day, cost per merged PR, ticket-to-merge time, CI pass rate; a daily digest per project on the Dashboard.
+- [ ] Fewer collisions: flag a new ticket that looks like an open one; tickets name the folder they touch, and two agents don't work the same folder at once.
