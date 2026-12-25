@@ -317,4 +317,12 @@ Today Loop's server sits beside OpenCode and drives it through the `opencode` CL
 - One branch per ticket, `loop/<project>/ticket-<issue>-<slug>`, cut from the base branch as it is on GitHub (the project's base branch if GitHub has it, else the repository's default). The agent's worktree switches to it for the run; work left uncommitted is committed on the previous branch first. Agents' report files stay out of commits.
 - Agents never push. When an agent reports `Ticket: done`, Loop pushes the branch and opens a pull request titled after the ticket, with "Closes #N", or reuses the open one. A branch with no commits beyond the base (research, docs written elsewhere) stays plain done.
 - Ticket statuses gain **In review** (`review`, label `loop:review`). Loop checks open pull requests with each GitHub sync: merged → done (and the issue closes), closed unmerged → blocked with the reason. Pushing or opening failing → blocked with the error.
-- Loop never merges. Step 2 adds reviewers reviewing these pull requests and a merge policy.
+
+## Review and merge gate (Phase 2, step 2)
+
+- A **reviewer** agent's run, in a project with pull requests, reviews one open pull request that has no verdict for its latest commit (two reviewers never take the same one). Loop fetches it, checks its code out (detached) in the reviewer's worktree, and puts the changed files and the diff (up to 60,000 characters) in the brief. The reviewer ends with `Review: approve — …` or `Review: changes — …`.
+- Loop posts the verdict on the pull request as a GitHub review. GitHub refuses an approval or change request on the account's own pull request (Loop opened it as that account), so the verdict then goes in as a comment, and Loop records it on the ticket (`review`, `reviewedHead`) either way.
+- **Changes** send the ticket back to the agent who made it (in progress, "Changes requested by …"); its next run continues on the same branch, and its next `Ticket: done` pushes to the same pull request and asks for a new review.
+- **Merge rule**, per project: *a person merges* (default; approved pull requests are listed under Needs you and open on GitHub), or *Loop merges* once a reviewer approved and every check passed (or there are none), squashing and deleting the branch. Either way a merged pull request makes the ticket done and closes its issue.
+
+The sidebar now lists Projects with their teams nested under them; Home is Loop's Dashboard, and OpenCode's own Sessions list shows the agents' sessions, so Loop's Dashboard, Teams and Sessions entries are gone (user feedback, 2026-12-26).
