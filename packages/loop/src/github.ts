@@ -88,6 +88,12 @@ export const GitHub = {
       const team = teams.find((t) => labels.includes(teamLabel(t.name)))
       const detail = stripFooter(issue.body ?? "")
       const item = Store.itemByIssue(project.id, issue.number)
+      // Closed as not planned means removed: such an issue isn't a ticket (and a ticket whose issue was closed that
+      // way on GitHub goes too), so a ticket removed in Loop doesn't come back as done.
+      if (issue.state_reason === "not_planned") {
+        if (item) Store.deleteItem(item.id, "github")
+        continue
+      }
       if (!item) {
         Store.createItem({ projectId: project.id, title: issue.title, detail, status, teamId: team?.id ?? "", createdBy: "github", issue: issue.number, url: issue.html_url }, "github")
         continue
@@ -124,7 +130,7 @@ export const GitHub = {
   },
 }
 
-type GitHubIssue = { number: number; title: string; body: string | null; state: string; labels: { name: string }[]; html_url: string; updated_at: string; pull_request?: unknown }
+type GitHubIssue = { number: number; title: string; body: string | null; state: string; state_reason?: string | null; labels: { name: string }[]; html_url: string; updated_at: string; pull_request?: unknown }
 type Sync = { state: "connecting" | "ok" | "error"; at: number; error: string; filed: number; total: number }
 const sync = new Map<string, Sync>()
 const since = new Map<string, string>()
