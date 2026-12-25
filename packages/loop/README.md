@@ -42,7 +42,7 @@ node src/cli.ts tickets momentum
 node src/cli.ts serve
 ```
 
-Loop offers eight roles with starter role files: dev, reviewer, ci, quant-researcher, quant-dev, trader (recommends, never trades), pnl-reporter and devops; any other name works as a custom role. Reviewers, CI, traders, PnL reporters and read-only roles plan: they read the tickets and propose new ones. Everyone else takes the next open ticket for their team on each run and reports it done, in progress or blocked. The desktop app has four sections, on Home and in the sidebar: Dashboard (progress for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation).
+Loop offers eight roles with starter role files: dev, reviewer, ci, quant-researcher, quant-dev, trader (recommends, never trades), pnl-reporter and devops; any other name works as a custom role. Reviewers, CI, traders, PnL reporters and read-only roles plan: they read the tickets and propose new ones. Everyone else takes the next open ticket for their team on each run and reports it done, in progress or blocked. The Dashboard shows a card per team, colored by how it's doing (blocked, needs attention, working, on track, idle, paused), with blockers under "Needs you". A project with a GitHub remote can keep its tickets as GitHub issues labeled `loop`. The desktop app has four sections in the sidebar: Dashboard (progress for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation).
 
 ## Where things go
 
