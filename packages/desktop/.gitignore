@@ -11,3 +11,6 @@ __pycache__/
 
 # perf/ pins strobe (bun add -d @hona/strobe); its packages are not checked in.
 perf/node_modules/
+/target-loop
+/target-loop-app
+/target-loop-release

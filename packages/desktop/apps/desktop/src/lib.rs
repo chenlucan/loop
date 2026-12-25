@@ -608,6 +608,9 @@ pub fn run_native() {
         return launch::trace::finish(0);
     }
     storage::claimed();
+    // A white-label build's companion server (Loop's), once this launch owns the app.
+    #[cfg(not(target_arch = "wasm32"))]
+    workspace::system::companion::start();
     #[cfg(feature = "frame-profile")]
     if flag("--profile-tabs") {
         tab_profile::run();
