@@ -1,5 +1,5 @@
 import { spawn, execFile, execFileSync, type ChildProcess } from "node:child_process"
-import { appendFileSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, copyFileSync, createWriteStream, existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import { home, Store, type Agent, type Item, type ItemStatus, type Project } from "./store.ts"
@@ -37,6 +37,19 @@ export const Runner = {
   },
 
   // The agent's short, permanent ID, shown next to its name and written into its commits: "#5f61aa".
+  // A project's purpose files as paths in the folder: a file, a folder, or a pattern such as `docs/*.md`, which is
+  // expanded to the files it matches (at most 50). Unmatched entries are kept, so the agent sees what's missing.
+  expandFiles(folder: string, entries: string[]) {
+    return entries.flatMap((entry) => {
+      if (!/[*?[{]/.test(entry)) return [entry]
+      const found = globSync(entry, { cwd: folder }).sort()
+      return found.length ? found.slice(0, 50) : [entry]
+    })
+  },
+
+  // Whether a purpose-file entry names something in the folder: an existing file or folder, or a pattern that matches.
+  findsFiles: (folder: string, entry: string) => existsSync(path.resolve(folder, entry)) || (/[*?[{]/.test(entry) && globSync(entry, { cwd: folder }).length > 0),
+
   shortID: (agent: Agent) => `#${agent.id.slice(0, 6)}`,
 
   label: (agent: Agent) => `${agent.name} ${Runner.shortID(agent)}`,
@@ -207,7 +220,10 @@ export const Runner = {
       inFlight.delete(agent.id)
       running.delete(agent.id)
     }
-    const finished = Store.run(run.id)!
+    // The agent was deleted during the run (which deleting stops): there's nothing left to record.
+    const finished = Store.run(run.id)
+    if (!finished || !Store.agent(agent.id))
+      return { ...run, status: "stopped" as const, finishedAt: Date.now(), cost: result.cost, tokensIn: result.tokensIn, tokensOut: result.tokensOut, reply: "", error: "", notes: "Agent deleted during the run." }
     if (finished.status === "done") Runner.applyReport(agent, item, finished.reply)
     if (changed && finished.status === "done") outputChanged.forEach((listener) => listener(agent))
     return finished
@@ -357,7 +373,7 @@ function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt:
   return [
     `You are "${agent.name}" (agent ID ${Runner.shortID(agent)}), an agent with the role "${agent.role}" in the project "${project.name}". ${schedule} ${since}${notes.length ? ` ${notes.join(" ")}` : ""}`,
     `## Your role\n\n${Roles.read(project.repo, agent.roleFile) || `(Role file ${agent.roleFile} is empty.)`}`,
-    `## Project context: read these first\n\n${list(project.contextFiles)}`,
+    `## Project context: read these first\n\n${list(Runner.expandFiles(project.repo, project.contextFiles))}`,
     `## Inputs for you\n\n${list(agent.inputs)}`,
     `## Other agents' latest outputs\n\nOne file per agent, named after the agent: ${Runner.sharedOutputs(project)}`,
     teamSection(project, agent),
