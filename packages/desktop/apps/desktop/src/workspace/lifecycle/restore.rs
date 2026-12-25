@@ -326,7 +326,11 @@ impl RestoreHost for App {
             Route::Draft(id) => (2u8, id.as_str()).hash(&mut state),
         }
     }
-    fn set_route(&mut self, route: RestoreRoute) { *self.route = from_restore_route(route); }
+    // A white-label build that opens on Home (`OPENCODE_RUNE_START=home`) restores its tabs but
+    // not the tab that was showing: Loop's Team view on Home comes first.
+    fn set_route(&mut self, route: RestoreRoute) {
+        *self.route = if matches!(option_env!("OPENCODE_RUNE_START"), Some("home")) { Route::Home } else { from_restore_route(route) };
+    }
 
     fn tabs(&self) -> Vec<RestoreTab> {
         self.tabs.iter().map(|t| RestoreTab { uid: t.uid(), id: t.id.clone(), server: t.server.clone(), title: t.title.clone(), is_draft: t.is_draft() }).collect()

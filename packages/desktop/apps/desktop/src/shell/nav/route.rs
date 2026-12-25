@@ -24,6 +24,12 @@ impl crate::App {
         if crate::start_location::poll_pending_new_session(self, tx) {
             return true;
         }
+        // A white-label build that opens on Home (`OPENCODE_RUNE_START=home`, Loop's Team view)
+        // keeps Home as a chosen place rather than an empty window to leave for a tab or draft.
+        if matches!(option_env!("OPENCODE_RUNE_START"), Some("home")) && *self.route == Route::Home && !*self.gestures.home_open {
+            *self.gestures.home_open = true;
+            return false;
+        }
         if *self.route != Route::Home {
             if *self.gestures.home_open {
                 *self.gestures.home_open = false;
