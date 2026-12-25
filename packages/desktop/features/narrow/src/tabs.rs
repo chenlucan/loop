@@ -64,7 +64,8 @@ fn press_settings(host: &mut dyn NarrowHost, tx: &mut Tx) {
 
 fn press_help(host: &mut dyn NarrowHost, tx: &mut Tx) {
     crate::tabs_drawer(host, TabsEvent::Close, tx);
-    harness_log::open_url(tx, "https://opencode.ai/desktop-feedback");
+    // A white-label build sends feedback to its own tracker (`OPENCODE_RUNE_ISSUES_URL`).
+    harness_log::open_url(tx, { const URL: &str = match option_env!("OPENCODE_RUNE_ISSUES_URL") { Some(url) => url, None => "https://opencode.ai/desktop-feedback" }; URL });
 }
 
 fn pick_tab(host: &mut dyn NarrowHost, uid: &str, tx: &mut Tx) {

@@ -314,7 +314,11 @@ fn help_feedback_link_face(p: &Pal) -> El {
 /// link rests underlined in `text-muted` and shifts to `text-base` on hover/focus.
 #[inline(never)]
 fn help_feedback_link<H: SettingsHost + 'static>(p: &Pal) -> El {
-    const URL: &str = "https://opencode.ai/desktop-feedback";
+    // A white-label build sends feedback to its own tracker (`OPENCODE_RUNE_ISSUES_URL`).
+    const URL: &str = match option_env!("OPENCODE_RUNE_ISSUES_URL") {
+        Some(url) => url,
+        None => "https://opencode.ai/desktop-feedback",
+    };
     help_feedback_link_face(p).on_press(|s: &mut H, tx: &mut Tx| crate::open_external(s, URL, tx))
 }
 

@@ -213,14 +213,18 @@ fn view_impl<H: AboutHost>(s: &dyn SettingsHost, p: &Pal) -> El {
         })
         .child(text(label).font(BODY).color(p.muted).group_color(p.text));
     let link_hover = LinkPaint::new().color(p.text).underline(p.text);
-    let site_words = t!("settings.about.website");
+    // OpenCode's site, or a white-label build's (`OPENCODE_RUNE_SITE_URL`), shown without its scheme.
+    let (site_words, site_url) = match option_env!("OPENCODE_RUNE_SITE_URL") {
+        Some(url) => (url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').into(), url),
+        None => (t!("settings.about.website"), "https://opencode.ai"),
+    };
     let site = wire_external_link::<H>(
-        text(site_words)
+        text(site_words.clone())
             .key("settings-about-site")
             .dir(rune::Direction::Ltr)
             .font(BODY)
             .color(p.faint)
-            .link(Link::new(0..site_words.len(), "https://opencode.ai").role("link").label(site_words).hover(link_hover)),
+            .link(Link::new(0..site_words.len(), site_url).role("link").label(site_words).hover(link_hover)),
     );
     let notices_words = t!("settings.about.notices.title");
     let notices = row()

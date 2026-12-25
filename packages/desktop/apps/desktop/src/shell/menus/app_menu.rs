@@ -23,10 +23,20 @@ const W: f32 = 160.0;
 
 /// Help › Share feedback and Report a bug (`packages/app/src/shell/commands/desktop-menu.ts`,
 /// pointing at `anomalyco/opencode`'s `feature-request.yml` and `bug-report.yml` templates).
-pub(crate) const FEEDBACK_URL: &str =
-    "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml";
-pub(crate) const BUG_URL: &str =
-    "https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml";
+/// A white-label build sends both to its own tracker's new-issue page (`OPENCODE_RUNE_ISSUES_URL`).
+pub(crate) const FEEDBACK_URL: &str = match option_env!("OPENCODE_RUNE_ISSUES_URL") {
+    Some(url) => url,
+    None => "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml",
+};
+pub(crate) const BUG_URL: &str = match option_env!("OPENCODE_RUNE_ISSUES_URL") {
+    Some(url) => url,
+    None => "https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml",
+};
+/// Help › Documentation: OpenCode's docs, or a white-label build's (`OPENCODE_RUNE_DOCS_URL`).
+const DOCS_URL: &str = match option_env!("OPENCODE_RUNE_DOCS_URL") {
+    Some(url) => url,
+    None => "https://opencode.ai/docs",
+};
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +151,7 @@ const MENUS: [(&str, opencode_i18n::Key, &[Row]); 6] = [
         it(opencode_i18n::key!("desktop.menu.closeWindow"), Act::CloseWindow, Keys::None),
     ]),
     ("Help", opencode_i18n::key!("desktop.menu.help"), &[
-        it(opencode_i18n::key!("desktop.menu.documentation"), Act::Open("https://opencode.ai/docs"), Keys::None),
+        it(opencode_i18n::key!("desktop.menu.documentation"), Act::Open(DOCS_URL), Keys::None),
         it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open("https://discord.com/invite/opencode"), Keys::None),
         it(opencode_i18n::key!("desktop.menu.exportLogs"), Act::ExportLogs, Keys::None),
         it(opencode_i18n::key!("plugin.updater.menu.check"), Act::CheckForUpdates, Keys::None),

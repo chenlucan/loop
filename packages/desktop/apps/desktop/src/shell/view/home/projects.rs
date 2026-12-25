@@ -82,7 +82,8 @@ pub(super) fn utility(p: &Pal, stacked: bool) -> El {
         }
     });
     let help = nav_row(p, "home-help", &ic::HELP, t!("sidebar.help")).on_press(|_: &mut App, tx: &mut Tx| {
-        crate::open_in::open_external(tx, "https://opencode.ai/desktop-feedback");
+        // A white-label build sends feedback to its own tracker (`OPENCODE_RUNE_ISSUES_URL`).
+        crate::open_in::open_external(tx, { const URL: &str = match option_env!("OPENCODE_RUNE_ISSUES_URL") { Some(url) => url, None => "https://opencode.ai/desktop-feedback" }; URL });
     });
     if stacked {
         return col()
