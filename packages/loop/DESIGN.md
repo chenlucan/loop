@@ -310,3 +310,11 @@ Today Loop's server sits beside OpenCode and drives it through the `opencode` CL
 4. HTTP API and web UI: fleet view, agent view, add many agents.
 5. End-to-end check on a sample project with a CEO and several quant developers.
 6. Later: merge helpers, deny-by-default role permissions, event triggers, in-process SDK.
+
+## Pull requests (Phase 2, step 1)
+
+- Opt-in per project ("Finished tickets become pull requests"), only when its tickets are GitHub issues. Turning it on asks first: Loop pushes branches and opens pull requests as the account `gh` is signed in with.
+- One branch per ticket, `loop/<project>/ticket-<issue>-<slug>`, cut from the base branch as it is on GitHub (the project's base branch if GitHub has it, else the repository's default). The agent's worktree switches to it for the run; work left uncommitted is committed on the previous branch first. Agents' report files stay out of commits.
+- Agents never push. When an agent reports `Ticket: done`, Loop pushes the branch and opens a pull request titled after the ticket, with "Closes #N", or reuses the open one. A branch with no commits beyond the base (research, docs written elsewhere) stays plain done.
+- Ticket statuses gain **In review** (`review`, label `loop:review`). Loop checks open pull requests with each GitHub sync: merged → done (and the issue closes), closed unmerged → blocked with the reason. Pushing or opening failing → blocked with the error.
+- Loop never merges. Step 2 adds reviewers reviewing these pull requests and a merge policy.
