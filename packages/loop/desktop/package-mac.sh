@@ -23,16 +23,16 @@ target="$desktop/target-loop-app"
   OPENCODE_RUNE_PRODUCT_NAME=Loop \
   OPENCODE_RUNE_WINDOW_TITLE=Loop \
   OPENCODE_RUNE_DATA_ID=rune-loop \
-  OPENCODE_RUNE_BUNDLE_ID=dev.loop.desktop \
+  OPENCODE_RUNE_BUNDLE_ID=io.github.chenlucan.loop \
   OPENCODE_RUNE_URL_SCHEME=loop \
   OPENCODE_RUNE_UPDATER=off \
   OPENCODE_RUNE_TIPS=off \
   OPENCODE_RUNE_START=home \
   OPENCODE_RUNE_TAB_LAYOUT=vertical \
   OPENCODE_RUNE_WORDMARK=loop \
-  OPENCODE_RUNE_SITE_URL="${LOOP_SITE_URL:-https://loop.example}" \
-  OPENCODE_RUNE_DOCS_URL="${LOOP_DOCS_URL:-https://loop.example/docs}" \
-  OPENCODE_RUNE_ISSUES_URL="${LOOP_ISSUES_URL:-https://loop.example/issues/new}" \
+  OPENCODE_RUNE_SITE_URL="${LOOP_SITE_URL:-https://github.com/chenlucan/loop}" \
+  OPENCODE_RUNE_DOCS_URL="${LOOP_DOCS_URL:-https://github.com/chenlucan/loop#readme}" \
+  OPENCODE_RUNE_ISSUES_URL="${LOOP_ISSUES_URL:-https://github.com/chenlucan/loop/issues/new}" \
   OPENCODE_RUNE_BUNDLED_PLUGINS=../Resources/plugins \
   OPENCODE_RUNE_LOOP_SERVER=../Resources/loop/src/cli.ts \
   OPENCODE_RUNE_LOOP_NODE="$node" \
@@ -57,7 +57,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleName</key><string>Loop</string>
   <key>CFBundleDisplayName</key><string>Loop</string>
-  <key>CFBundleIdentifier</key><string>dev.loop.desktop</string>
+  <key>CFBundleIdentifier</key><string>io.github.chenlucan.loop</string>
   <key>CFBundleExecutable</key><string>Loop</string>
   <key>CFBundleIconFile</key><string>Loop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -67,7 +67,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>CFBundleURLTypes</key>
   <array><dict>
-    <key>CFBundleURLName</key><string>dev.loop.desktop</string>
+    <key>CFBundleURLName</key><string>io.github.chenlucan.loop</string>
     <key>CFBundleURLSchemes</key><array><string>loop</string></array>
   </dict></array>
 </dict>

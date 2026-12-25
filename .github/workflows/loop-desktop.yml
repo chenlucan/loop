@@ -22,9 +22,9 @@ env:
   OPENCODE_RUNE_WINDOW_TITLE: Loop
   OPENCODE_RUNE_PRODUCT_NAME: Loop
   OPENCODE_RUNE_DATA_ID: rune-loop
-  OPENCODE_RUNE_BUNDLE_ID: dev.loop.desktop
+  OPENCODE_RUNE_BUNDLE_ID: io.github.chenlucan.loop
   OPENCODE_RUNE_URL_SCHEME: loop
-  OPENCODE_RUNE_FAMILY: dev.loop
+  OPENCODE_RUNE_FAMILY: io.github.chenlucan.loop
   OPENCODE_RUNE_PUBLISHER: Loop
   OPENCODE_RUNE_UPDATER: "off"
   OPENCODE_RUNE_TIPS: "off"
@@ -32,9 +32,9 @@ env:
   OPENCODE_RUNE_TAB_LAYOUT: vertical
   OPENCODE_RUNE_WORDMARK: loop
   # Placeholders until Loop has its own site and tracker.
-  OPENCODE_RUNE_SITE_URL: https://loop.example
-  OPENCODE_RUNE_DOCS_URL: https://loop.example/docs
-  OPENCODE_RUNE_ISSUES_URL: https://loop.example/issues/new
+  OPENCODE_RUNE_SITE_URL: https://github.com/chenlucan/loop
+  OPENCODE_RUNE_DOCS_URL: https://github.com/chenlucan/loop#readme
+  OPENCODE_RUNE_ISSUES_URL: https://github.com/chenlucan/loop/issues/new
 
 jobs:
   macos:
