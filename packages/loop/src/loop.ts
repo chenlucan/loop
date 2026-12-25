@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { Store, type Agent } from "./store.ts"
+import { Store, type Agent, type Item, type ItemStatus } from "./store.ts"
 import { Roles } from "./roles.ts"
 import { Runner, running } from "./runner.ts"
 
@@ -45,6 +45,10 @@ export const Loop = {
   ) {
     const project = Store.project(projectId)
     if (!project) throw new Error(`Project ${projectId} not found`)
+    const teams = Store.teams(project.id)
+    const teamId = input.teamId || teams[0]?.id || ""
+    if (!teams.some((team) => team.id === teamId)) throw new Error(`Team ${input.teamId} is not in ${project.name}`)
+    const permissions = input.permissions ?? Roles.defaultPermissions(input.role)
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(input.role)) throw new Error("Role may use letters, digits, '.', '_' and '-'")
     const repo = input.repo ? path.resolve(input.repo) : project.repo
     const roleFile = input.roleFile || Roles.ensure(repo, project.rolesDir, input.role)
@@ -66,10 +70,148 @@ export const Loop = {
         repo,
         enabled: input.enabled ?? true,
         syncBeforeRun: input.syncBeforeRun ?? false,
-        permissions: input.permissions ?? Roles.defaultPermissions(input.role),
+        permissions,
         triggerAfter: input.triggerAfter ?? [],
+        teamId,
+        itemMode: input.itemMode ?? (permissions === "readonly" ? "plan" : Roles.defaultItemMode(input.role)),
       }),
     )
+  },
+
+  // Launches a team: the team, its agents (`count` of each role) and the work it starts with, in one call.
+  createTeam(
+    projectId: string,
+    input: {
+      name: string
+      mission?: string
+      members?: (Partial<Omit<Agent, "id" | "projectId" | "createdAt" | "teamId">> & { role: string; count?: number })[]
+      items?: (string | { title: string; detail?: string })[]
+    },
+  ) {
+    const project = Store.project(projectId)
+    if (!project) throw new Error(`Project ${projectId} not found`)
+    const name = input.name.trim()
+    if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(name)) throw new Error("Team name may use letters, digits, spaces, '.', '_' and '-'")
+    if (Store.teams(project.id).some((team) => team.name.toLowerCase() === name.toLowerCase())) throw new Error(`${project.name} already has a team ${name}`)
+    for (const member of input.members ?? []) if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(member.role)) throw new Error(`Role ${member.role} may use letters, digits, '.', '_' and '-'`)
+    // The empty default team a new project starts with makes way for the first real one.
+    const teams = Store.teams(project.id)
+    const placeholder = teams.length === 1 && teams[0].name === "core" && !Store.agents(project.id).length && !Store.items(project.id).some((i) => i.teamId === teams[0].id) ? teams[0] : undefined
+    const team = Store.createTeam({ projectId: project.id, name, mission: input.mission?.trim() ?? "" })
+    if (placeholder) Store.deleteTeam(placeholder.id)
+    const agents = (input.members ?? []).flatMap((member) => Loop.addAgents(project.id, { ...member, teamId: team.id }))
+    const items = Loop.addItems(project.id, { teamId: team.id, items: input.items ?? [] })
+    return { team, agents, items }
+  },
+
+  updateTeam(id: string, patch: { name?: string; mission?: string }) {
+    const team = Store.team(id)
+    if (!team) throw new Error("Not found")
+    const name = patch.name?.trim()
+    if (name !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(name)) throw new Error("Team name may use letters, digits, spaces, '.', '_' and '-'")
+    if (name && Store.teams(team.projectId).some((t) => t.id !== id && t.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a team ${name}`)
+    return Store.updateTeam(id, { ...(name ? { name } : {}), ...(patch.mission !== undefined ? { mission: patch.mission.trim() } : {}) })
+  },
+
+  // Pauses or resumes every agent in a team.
+  setTeamEnabled(id: string, enabled: boolean) {
+    const team = Store.team(id)
+    if (!team) throw new Error("Not found")
+    const agents = Store.agents(team.projectId).filter((agent) => agent.teamId === id)
+    for (const agent of agents) Store.updateAgent(agent.id, { enabled })
+    return { team, agents: agents.length, enabled }
+  },
+
+  // Deletes a team with its agents; its unfinished items go back to the board for any team.
+  deleteTeam(id: string) {
+    const team = Store.team(id)
+    if (!team) throw new Error("Not found")
+    if (Store.teams(team.projectId).length === 1) throw new Error("A project keeps at least one team")
+    const agents = Store.agents(team.projectId).filter((agent) => agent.teamId === id)
+    const busy = agents.find((agent) => running.has(agent.id))
+    if (busy) throw new Error(`${busy.name} is running; delete the team after its run`)
+    for (const agent of agents) Loop.deleteAgent(agent.id)
+    Store.deleteTeam(id)
+    return { ok: true, agents: agents.length }
+  },
+
+  // Deletes an agent; the item it was working on goes back to the board.
+  deleteAgent(id: string) {
+    const agent = Store.agent(id)
+    if (!agent) throw new Error("Not found")
+    for (const item of Store.items(agent.projectId)) if (item.agentId === id && item.status !== "done") Store.updateItem(item.id, { status: "todo" })
+    Store.deleteAgent(id)
+    return { ok: true }
+  },
+
+  // Adds work to the board, one item per entry: a title, or a title and detail. A title line may carry its
+  // detail after " :: ".
+  addItems(projectId: string, input: { teamId?: string; items: (string | { title: string; detail?: string })[]; createdBy?: string }) {
+    const project = Store.project(projectId)
+    if (!project) throw new Error(`Project ${projectId} not found`)
+    if (input.teamId && !Store.teams(project.id).some((team) => team.id === input.teamId)) throw new Error(`Team ${input.teamId} is not in ${project.name}`)
+    return input.items
+      .map((entry) => (typeof entry === "string" ? { title: entry.split(" :: ")[0], detail: entry.split(" :: ").slice(1).join(" :: ") } : entry))
+      .map((entry) => ({ title: entry.title.trim().slice(0, 200), detail: (entry.detail ?? "").trim() }))
+      .filter((entry) => entry.title)
+      .map((entry) => Store.createItem({ projectId: project.id, teamId: input.teamId ?? "", createdBy: input.createdBy ?? "user", ...entry }))
+  },
+
+  updateItem(id: string, patch: { title?: string; detail?: string; teamId?: string; status?: string; result?: string; priority?: number }) {
+    const item = Store.item(id)
+    if (!item) throw new Error("Not found")
+    const statuses: ItemStatus[] = ["todo", "doing", "blocked", "done"]
+    if (patch.status !== undefined && !statuses.includes(patch.status as ItemStatus)) throw new Error(`Status is one of ${statuses.join(", ")}`)
+    if (patch.teamId && !Store.teams(item.projectId).some((team) => team.id === patch.teamId)) throw new Error("That team is not in this project")
+    if (patch.title !== undefined && !patch.title.trim()) throw new Error("Title is required")
+    return Store.updateItem(id, { ...patch, status: patch.status as ItemStatus | undefined, title: patch.title?.trim() })
+  },
+
+  // A project's board: items in order, with who works on them, and recent item history.
+  board(projectId: string) {
+    const project = Store.project(projectId)
+    if (!project) throw new Error("Not found")
+    const names = new Map(Store.agents(project.id).map((agent) => [agent.id, Runner.label(agent)]))
+    const who = (id: string) => (id === "user" ? "you" : (names.get(id) ?? (id ? "a deleted agent" : "")))
+    return {
+      items: Store.items(project.id).map((item: Item) => ({ ...item, agent: who(item.agentId), proposedBy: who(item.createdBy) })),
+      events: Store.itemEvents(project.id, 40).map((event) => ({ ...event, agent: who(event.agentId) })),
+    }
+  },
+
+  // Progress for the dashboards: the whole Loop, one project, or one team, over the last `days`.
+  progress(scope: { projectId?: string; teamId?: string }, days: number) {
+    const projects = scope.projectId ? [Store.project(scope.projectId)].filter((p) => p !== undefined) : Store.projects()
+    return {
+      days,
+      projects: projects.map((project) => {
+        const agents = Store.agents(project.id)
+        const teams = Store.teams(project.id).filter((team) => !scope.teamId || team.id === scope.teamId)
+        const metrics = Store.metrics(project.id, days)
+        const teamFigures = (teamId: string) => {
+          const members = agents.filter((agent) => agent.teamId === teamId)
+          const ids = new Set(members.map((agent) => agent.id))
+          const runs = metrics.agents.filter((row) => ids.has(row.id))
+          return {
+            agents: members.length,
+            active: members.filter((agent) => agent.enabled).length,
+            running: members.filter((agent) => running.has(agent.id)).length,
+            runs: runs.reduce((sum, row) => sum + row.runs, 0),
+            cost: runs.reduce((sum, row) => sum + row.cost, 0),
+          }
+        }
+        return {
+          id: project.id,
+          name: project.name,
+          progress: Store.progress(project.id, scope.teamId, days),
+          agents: agents.length,
+          running: agents.filter((agent) => running.has(agent.id)).length,
+          runs: metrics.totals.runs,
+          cost: metrics.totals.cost,
+          teams: teams.map((team) => ({ ...team, progress: Store.progress(project.id, team.id, days), ...teamFigures(team.id) })),
+        }
+      }),
+    }
   },
 
   // Merges the project's base branch into the agent's worktree branch, so the agent builds on merged work.
