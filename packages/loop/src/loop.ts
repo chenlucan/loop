@@ -110,7 +110,7 @@ export const Loop = {
     const project = Store.project(projectId)
     if (!project) throw new Error(`Project ${projectId} not found`)
     const name = input.name.trim()
-    if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(name)) throw new Error("Team name may use letters, digits, spaces, '.', '_' and '-'")
+    if (!teamNameOk(name)) throw new Error("Team name needs 1 to 60 characters, without line breaks")
     if (Store.teams(project.id).some((team) => team.name.toLowerCase() === name.toLowerCase())) throw new Error(`${project.name} already has a team ${name}`)
     for (const member of input.members ?? []) if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(member.role)) throw new Error(`Role ${member.role} may use letters, digits, '.', '_' and '-'`)
     // The empty default team a new project starts with makes way for the first real one.
@@ -127,7 +127,7 @@ export const Loop = {
     const team = Store.team(id)
     if (!team) throw new Error("Not found")
     const name = patch.name?.trim()
-    if (name !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(name)) throw new Error("Team name may use letters, digits, spaces, '.', '_' and '-'")
+    if (name !== undefined && !teamNameOk(name)) throw new Error("Team name needs 1 to 60 characters, without line breaks")
     if (name && Store.teams(team.projectId).some((t) => t.id !== id && t.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a team ${name}`)
     return Store.updateTeam(id, { ...(name ? { name } : {}), ...(patch.mission !== undefined ? { mission: patch.mission.trim() } : {}) })
   },
@@ -417,4 +417,9 @@ function gitMessage(error: unknown) {
 
 function git(repo: string, ...args: string[]) {
   return execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim()
+}
+
+// Team names are only shown and turned into GitHub labels (`team:<slug>`), so any short single line will do.
+function teamNameOk(name: string) {
+  return name.trim().length > 0 && name.length <= 60 && !/[\u0000-\u001f]/.test(name)
 }

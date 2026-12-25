@@ -136,3 +136,10 @@ Verified:
 - A timed-out request now says "The Loop server didn't answer in time" instead of "HTTP 0".
 - Checked with the stand-in gh at 0.7s per call: connect answered in 0.09s, a second connect filed nothing, 4 tickets became 4 issues; closing #2 and adding #5 on the stand-in showed in Loop within 5s, with one request per check.
 - Closed the 13 duplicate issues on chenlucan/loop (#14–#38, even numbers) by removing their copies in Loop; GitHub shows them closed as not planned. The old sync then imported them back as done tickets, since it imports closed issues too. Fix: an issue closed as not planned is never a ticket, and a ticket whose issue is closed that way is removed (without writing to GitHub). Checked with the stand-in gh: a removed ticket stayed removed, its issue closed as not planned.
+
+## Cleanup, team names, model search
+
+- Closed the Quant team's 16 trading tickets on chenlucan/loop (#2, #4, #25–#29 odd, #35–#39 odd, #43, #44, #46, #47 as not planned; #1, #3, #5, #23 were already closed and lost the `loop` label) and removed them from Loop. Kept #31, #33, #45: Loop work its agents filed.
+- Team names: any single line up to 60 characters ("Brainstorm & Research"); the GitHub label is a slug (`team:brainstorm-research`). The old check showed its error at the bottom of the dialog, under the tickets field, which read as a tickets error.
+- A team made after connecting GitHub had no label, and GitHub refuses an issue with a missing label: labels are now made on first use. Checked with the stand-in gh.
+- Model fields (New project, Edit project, New team, Add agents, Agent settings): a search box narrows the dropdown, every word must match, up to 80 shown. Checked headlessly against the live server: "claude opus" left 10 of 401 models and the dropdown listed them.

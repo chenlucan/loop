@@ -47,7 +47,7 @@ export const GitHub = {
     queue(project.id, async () => {
       try {
         for (const label of LABELS) await run(["label", "create", label.name, "--color", label.color, "--description", label.description, "--force", "-R", repo])
-        for (const team of Store.teams(project.id)) await run(["label", "create", teamLabel(team.name), "--color", "0e8a16", "--force", "-R", repo])
+        for (const team of Store.teams(project.id)) await ensureLabel(repo, teamLabel(team.name))
         await GitHub.pull(connected)
         // Tickets Loop had before connecting: each becomes an issue in the state it's in.
         const unfiled = Store.items(project.id).filter((i) => !i.issue)
@@ -154,6 +154,7 @@ async function push(change: ItemChange) {
   const who = agentName(change.by)
   if (change.kind === "created" && !item.issue) {
     const team = Store.team(item.teamId)
+    if (team) await ensureLabel(repo, teamLabel(team.name))
     const url = (await run(["issue", "create", "-R", repo, "--title", item.title, "--body", withFooter(item.detail, who), "--label", ["loop", ...(team ? [teamLabel(team.name)] : [])].join(",")])).trim()
     const issue = Number(url.match(/\/issues\/(\d+)/)?.[1] ?? 0)
     if (issue && Store.item(item.id)) Store.updateItem(item.id, { issue, url }, change.by, "github")
@@ -170,6 +171,7 @@ async function push(change: ItemChange) {
   if (before.teamId !== item.teamId) {
     const add = Store.team(item.teamId)
     const remove = Store.team(before.teamId)
+    if (add) await ensureLabel(repo, teamLabel(add.name))
     await run(["issue", "edit", String(item.issue), "-R", repo, ...(add ? ["--add-label", teamLabel(add.name)] : []), ...(remove ? ["--remove-label", teamLabel(remove.name)] : [])])
   }
   if (before.status !== item.status || (item.result && before.result !== item.result)) await sendStatus(repo, item.issue, before.status, item.status, item.result, who)
@@ -198,7 +200,16 @@ async function sendStatus(repo: string, issue: number, from: string, to: string,
   }
 }
 
-const teamLabel = (name: string) => `team:${name.toLowerCase().replace(/\s+/g, "-")}`
+// A team made after connecting has no label yet, and GitHub refuses an issue with a missing label: make each once.
+const made = new Set<string>()
+async function ensureLabel(repo: string, label: string) {
+  if (made.has(`${repo} ${label}`)) return
+  await run(["label", "create", label, "--color", "0e8a16", "--force", "-R", repo])
+  made.add(`${repo} ${label}`)
+}
+
+// "Brainstorm & Research" → team:brainstorm-research (commas would split gh's label lists).
+const teamLabel = (name: string) => `team:${name.toLowerCase().replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "") || "team"}`
 const FOOTER = "\n\n<!-- loop -->"
 
 function withFooter(detail: string, who: string) {
