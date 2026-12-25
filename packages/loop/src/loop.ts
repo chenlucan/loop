@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { Store, type Agent, type Item, type ItemStatus } from "./store.ts"
 import { Roles } from "./roles.ts"
@@ -14,53 +14,27 @@ export const Loop = {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) throw new Error("Project name may use letters, digits, '.', '_' and '-'")
     if (Store.project(name)) throw new Error(`Project ${name} already exists`)
     if (Store.projects().some((p) => p.repo === repo)) throw new Error(`${repo} is already a Loop project`)
-    if (!existsSync(path.join(repo, ".git"))) throw new Error(`${repo} is not a git repository`)
+    // A git repository is best (each agent gets its own branch); a plain folder works with agents sharing it.
+    if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error(`${repo} is not a folder`)
+    const isGit = existsSync(path.join(repo, ".git"))
     const missing = (input.contextFiles ?? []).filter((file) => !existsSync(path.resolve(repo, file)))
     if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
     return Store.createProject({
       name,
       description: input.description?.trim() ?? "",
       repo,
-      baseBranch: input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD"),
+      baseBranch: isGit ? input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD") : "",
       contextFiles: input.contextFiles ?? [],
       rolesDir: input.rolesDir || "roles",
       defaultModel: input.defaultModel ?? "",
     })
   },
 
-  // OpenCode's own projects that are git repositories and not Loop projects yet, newest first.
-  openCodeProjects() {
-    const loopRepos = new Set(Store.projects().map((p) => p.repo))
-    const seen = new Set<string>()
-    return readOpenCodeProjects()
-      .filter((p) => !loopRepos.has(p.path) && !seen.has(p.path) && seen.add(p.path))
-      .map((p) => ({ ...p, name: path.basename(p.path) }))
-  },
-
-  // Adopts git projects added in OpenCode since Loop first looked, so "Add project" anywhere in the app makes a Loop
-  // project. Projects that existed before stay suggestions (`openCodeProjects`), so old folders don't flood Loop.
-  syncOpenCodeProjects() {
-    const all = readOpenCodeProjects()
-    const known = Store.setting("opencode_projects_seen")
-    const seen = new Set<string>(known ? JSON.parse(known) : all.map((p) => p.id))
-    const fresh = known ? all.filter((p) => !seen.has(p.id)) : []
-    const adopted = fresh.flatMap((p) => {
-      try {
-        return [Loop.createProject({ repo: p.path })]
-      } catch {
-        return []
-      }
-    })
-    for (const p of all) seen.add(p.id)
-    Store.setSetting("opencode_projects_seen", JSON.stringify([...seen]))
-    return adopted
-  },
-
   // The name and repository stay as created: worktrees, branches and output folders are named after them.
   updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string }) {
     const project = Store.project(id)
     if (!project) throw new Error("Not found")
-    if (patch.baseBranch !== undefined) {
+    if (patch.baseBranch !== undefined && Loop.isGit(project.repo)) {
       if (!patch.baseBranch) throw new Error("Base branch is required")
       try {
         git(project.repo, "rev-parse", "--verify", "--quiet", `refs/heads/${patch.baseBranch}`)
@@ -72,6 +46,9 @@ export const Loop = {
     if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
     return Store.updateProject(id, { ...patch, ...(patch.description !== undefined ? { description: patch.description.trim() } : {}) })
   },
+
+  // Whether a folder is a git repository, so its agents can each have a worktree and branch.
+  isGit: (folder: string) => existsSync(path.join(folder, ".git")),
 
   // Deletes a project with its teams, agents and tasks. Agents' worktrees and branches stay in the repository.
   deleteProject(id: string) {
@@ -109,9 +86,9 @@ export const Loop = {
         task: input.task ?? "",
         inputs: input.inputs ?? [],
         output: input.output || `loop/out/${name}.md`,
-        intervalMinutes: input.intervalMinutes ?? 60,
+        intervalMinutes: input.intervalMinutes ?? Roles.defaultEvery(input.role),
         model: input.model || project.defaultModel,
-        workspace: input.workspace ?? "worktree",
+        workspace: Loop.isGit(repo) ? (input.workspace ?? "worktree") : "repo",
         repo,
         enabled: input.enabled ?? true,
         syncBeforeRun: input.syncBeforeRun ?? false,
@@ -359,20 +336,6 @@ export const Loop = {
 }
 
 let modelCache: { at: number; list: string[] } | undefined
-
-// OpenCode's projects that are git repositories, from its background service. Empty when OpenCode can't be reached.
-function readOpenCodeProjects() {
-  try {
-    const out = execFileSync(process.env.LOOP_OPENCODE ?? "opencode", ["api", "GET", "/api/project"], { encoding: "utf8", timeout: 20_000, maxBuffer: 32 * 1024 * 1024 })
-    const list = JSON.parse(out) as { id: string; canonical?: string; vcs?: string; time?: { updated?: number; created?: number } }[]
-    return list
-      .filter((p) => p.vcs === "git" && p.canonical && existsSync(path.join(p.canonical, ".git")))
-      .sort((a, b) => (b.time?.updated ?? b.time?.created ?? 0) - (a.time?.updated ?? a.time?.created ?? 0))
-      .map((p) => ({ id: p.id, path: path.resolve(p.canonical!) }))
-  } catch {
-    return []
-  }
-}
 
 // `base`, or `base-2`, `base-3`… when taken, made a valid project name.
 function freeName(base: string) {

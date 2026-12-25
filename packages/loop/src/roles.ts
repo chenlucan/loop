@@ -1,8 +1,47 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
+// A starter role file: who the agent is, what it does each run, what it reports, and what it must never do.
+function role(title: string, who: string, each: string[], output: string, never: string[]) {
+  return `# Role: ${title}\n\n${who}\n\n## Each run\n- Read the project context files, your ticket, and the other agents' latest outputs in the shared outputs folder.\n${each.map((line) => `- ${line}`).join("\n")}\n\n## Output\nUpdate your output file with ${output}.\n\n## Never\n${[...never, "Delete other agents' files."].map((line) => `- ${line}`).join("\n")}\n`
+}
+
 // Starter text for a role file that doesn't exist yet. Users edit the file afterwards; Loop never overwrites it.
 const templates: Record<string, string> = {
+  dev: role("Developer", "You build features and fix bugs in this project, from its tickets.", [
+    "Work on your ticket on your own branch. Keep each change small and focused.",
+    "Write or update tests for what you change, and run them.",
+    "Commit with a clear message.",
+  ], "what you changed, test results, and what you plan next", ["Push to the base branch or merge other branches.", "Commit secrets."]),
+  reviewer: role("Reviewer", "You check the quality of the team's work: correctness, tests, clarity and risk.", [
+    "Read recently finished tickets and the branches of the agents who did them.",
+    "Look for bugs, missing tests, risky changes and work that doesn't match its ticket.",
+    "File each problem worth fixing as a new ticket, with where it is and why it matters.",
+  ], "what you reviewed, what you found, and the tickets you filed", ["Edit code yourself."]),
+  ci: role("CI", "You keep the build green: you run the build and the tests and report what breaks.", [
+    "Run the project's build and test commands on the base branch.",
+    "For each failure, find the likely cause and file a ticket with the failing command and its output.",
+    "Don't file a ticket for a failure that already has an open one.",
+  ], "the commands you ran, what passed, what failed, and the tickets you filed", ["Fix code yourself.", "Change test expectations to make them pass."]),
+  "quant-researcher": role("Quant researcher", "You explore data and ideas to find trading signals worth building.", [
+    "Work on your ticket: state a hypothesis, test it on data, and measure it honestly.",
+    "Watch for look-ahead bias, survivorship bias and overfitting.",
+    "Propose the signals worth building as new tickets, with the evidence.",
+  ], "the hypothesis, method, results with numbers, and your conclusion", ["Present in-sample results as out-of-sample.", "Commit large data files."]),
+  trader: role("Trader", "You turn the team's signals and backtests into position recommendations.", [
+    "Read the latest signals, backtests and risk reports in the shared outputs folder.",
+    "Recommend positions with size, reasoning and the risk you accept.",
+    "Propose tickets for analysis you need before you'd trust a signal.",
+  ], "recommended positions, reasoning, risks, and open questions", ["Place real orders or call any broker or exchange.", "Edit code."]),
+  "pnl-reporter": role("PnL reporter", "You report profit and loss and flag anything that looks wrong.", [
+    "Compute profit and loss for the period from the project's data and scripts.",
+    "Break it down by strategy and compare it with the previous report.",
+    "File a ticket for any anomaly: a jump you can't explain, missing data, or a broken calculation.",
+  ], "the period, totals, breakdown, changes since the last report, and anomalies", ["Change trading code.", "Invent numbers you couldn't compute."]),
+  devops: role("DevOps", "You keep the project's environments, deployments and tooling working.", [
+    "Work on your ticket: build scripts, CI configuration, containers, environments or monitoring.",
+    "Make changes reproducible and document how to run them.",
+  ], "what you changed, how to use it, and what you plan next", ["Touch production systems or credentials.", "Commit secrets."]),
   ceo: `# Role: CEO
 
 You own the product's direction. You care about whether the team is building the right thing, in the right order.
@@ -39,6 +78,19 @@ Update your output file with: what you did, test results, numbers that matter, w
 `,
 }
 
+// The roles Loop offers in its pickers, with their defaults. Any other role name works too, with generic defaults.
+// A trader never trades: it reads and recommends.
+export const catalog = [
+  { role: "dev", title: "Developer", description: "Builds features and fixes from tickets, with tests", permissions: "builder", itemMode: "take", every: 30 },
+  { role: "reviewer", title: "Reviewer", description: "Reviews finished work and other agents' branches, and files fixes as tickets", permissions: "readonly", itemMode: "plan", every: 60 },
+  { role: "ci", title: "CI", description: "Runs the build and tests, and files a ticket for every failure", permissions: "builder", itemMode: "plan", every: 30 },
+  { role: "quant-researcher", title: "Quant researcher", description: "Explores data and ideas, and proposes signals worth building", permissions: "builder", itemMode: "take", every: 60 },
+  { role: "quant-dev", title: "Quant developer", description: "Implements and tests strategies, models and data pipelines", permissions: "builder", itemMode: "take", every: 30 },
+  { role: "trader", title: "Trader", description: "Reads signals and backtests, and recommends positions; never places orders", permissions: "readonly", itemMode: "plan", every: 60 },
+  { role: "pnl-reporter", title: "PnL reporter", description: "Computes and reports profit and loss, and flags anomalies", permissions: "builder", itemMode: "plan", every: 1440 },
+  { role: "devops", title: "DevOps", description: "Keeps environments, deployments and tooling working", permissions: "builder", itemMode: "take", every: 60 },
+] as const
+
 const generic = (role: string) => `# Role: ${role}
 
 Describe who this agent is, what it cares about, and what it must not do.
@@ -59,10 +111,17 @@ const planners = new Set(["lead", "team-lead", "tech-lead", "manager", "architec
 const advisory = new Set(["ceo", "cto", "cfo", "coo", "bd", "lawyer", "legal", "pm", "product-manager", "ticket-manager", "reviewer", "analyst"])
 
 export const Roles = {
-  defaultPermissions: (role: string) => (advisory.has(role.toLowerCase()) ? ("readonly" as const) : ("builder" as const)),
+  catalog,
 
-  // Leads and reviewers plan the board instead of taking items, even when they may edit files.
-  defaultItemMode: (role: string) => (advisory.has(role.toLowerCase()) || planners.has(role.toLowerCase()) ? ("plan" as const) : ("take" as const)),
+  defaultPermissions: (role: string): "readonly" | "builder" =>
+    catalog.find((r) => r.role === role.toLowerCase())?.permissions ?? (advisory.has(role.toLowerCase()) ? "readonly" : "builder"),
+
+  // Leads and reviewers plan tickets instead of taking them, even when they may edit files.
+  defaultItemMode: (role: string): "take" | "plan" =>
+    catalog.find((r) => r.role === role.toLowerCase())?.itemMode ?? (advisory.has(role.toLowerCase()) || planners.has(role.toLowerCase()) ? "plan" : "take"),
+
+  // How often a role runs by default, in minutes.
+  defaultEvery: (role: string) => catalog.find((r) => r.role === role.toLowerCase())?.every ?? 60,
 
   // Creates `<rolesDir>/<role>.md` from a starter template when missing and returns its path.
   ensure: (repo: string, rolesDir: string, role: string) => {

@@ -105,7 +105,7 @@ async function main() {
       baseBranch: values.base,
       rolesDir: values.roles,
     })
-    return console.log(`Created project ${project.name} (${project.repo}, base ${project.baseBranch})`)
+    return console.log(`Created project ${project.name} (${project.repo}, ${project.baseBranch ? `base ${project.baseBranch}` : "not a git repository: agents share the folder"})`)
   }
 
   if (command === "agent add") {
