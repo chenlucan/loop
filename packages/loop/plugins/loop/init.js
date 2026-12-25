@@ -16,8 +16,6 @@ const PERMISSIONS = Object.freeze([
 const SECTIONS = Object.freeze([
     { id: "dashboard", label: "Dashboard" },
     { id: "projects", label: "Projects" },
-    { id: "teams", label: "Teams" },
-    { id: "sessions", label: "Sessions" },
 ]);
 
 const LABEL = Object.freeze({ size: 12, color: "text-weak" });
@@ -112,7 +110,6 @@ module.exports = plugin.defineWindow((ctx) => {
     let section = "dashboard";
     let openProject = "";
     let openTeam = "";
-    let sessionFilter = "";
 
     function go(next, target) {
         section = next;
@@ -786,8 +783,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (state.kind !== "ready") return offlineView();
         const content =
             section === "projects" ? (openProject && findProject(openProject) ? projectPage(view, findProject(openProject)) : projectsList(view))
-            : section === "teams" ? (openTeam && findTeam(openTeam) ? teamPage(view, findTeam(openTeam)) : teamsList(view))
-            : section === "sessions" ? sessionsList(view)
+            : section === "teams" && openTeam && findTeam(openTeam) ? teamPage(view, findTeam(openTeam))
             : dashboard(view);
         return ui.col({ w: "full", gap: 16, py: 12 }, [content]);
     }
@@ -990,7 +986,7 @@ module.exports = plugin.defineWindow((ctx) => {
               : null;
         return ui.col({ gap: 14 }, [
             pageHead(view, {
-                back: { label: "Projects", go: () => go("projects") },
+                back: { label: "Home", go: () => go("dashboard") },
                 title: project.name,
                 subtitle: project.description || "No description yet: use ⋯ › Edit project to say what it is.",
                 actions: [
@@ -1058,14 +1054,6 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // ---- Teams ----
-    function teamsList(view) {
-        const teams = allTeams();
-        return ui.col({ gap: 12 }, [
-            pageHead(view, { title: "Teams", subtitle: "A team is a group of agents with a shared mission, working on one project's tickets.", actions: [button(view, "loop-new-team", "New team", () => openNewTeam(projects()[0] && projects()[0].id), "primary")] }),
-            teams.length ? teamGrid(view, teams) : empty("No teams yet."),
-        ]);
-    }
 
     function teamPage(view, team) {
         const project = team.project;
@@ -1075,7 +1063,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const tickets = d && d.board ? d.board.items.filter((i) => i.teamId === team.id || (!i.teamId && agents.some((a) => a.id === i.agentId))) : null;
         return ui.col({ gap: 14 }, [
             pageHead(view, {
-                back: { label: "Teams", go: () => go("teams") },
+                back: { label: team.project.name, go: () => go("projects", team.projectId) },
                 title: teamLabel(team),
                 badge: healthBadge(`th-${team.id}`, team.status.health),
                 subtitle: team.mission || "No mission yet: use ⋯ › Edit team to give its agents one.",
@@ -1092,7 +1080,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (id === "edit") openEditTeam(team);
                         if (id === "pause") post(`/api/teams/${team.id}/${paused ? "resume" : "pause"}`);
                         if (id === "project") go("projects", project.id);
-                        if (id === "delete") askConfirm(`Delete team ${team.name}?`, `This stops its agents' runs and deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams"));
+                        if (id === "delete") askConfirm(`Delete team ${team.name}?`, `This stops its agents' runs and deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("projects", team.projectId));
                     }),
                 ],
             }),
@@ -1170,72 +1158,43 @@ module.exports = plugin.defineWindow((ctx) => {
     const agentStatus = (agent) => (agent.running ? "running" : !agent.enabled ? "paused" : agent.lastRun ? agent.lastRun.status : "idle");
     const schedule = (agent) => (agent.intervalMinutes ? `every ${agent.intervalMinutes >= 60 && agent.intervalMinutes % 60 === 0 ? `${agent.intervalMinutes / 60}h` : `${agent.intervalMinutes}m`}` : agent.triggerAfter.length ? "on trigger" : "manual");
 
-    // ---- Sessions: every agent's OpenCode session, newest activity first. ----
-    function sessionsList(view) {
-        const teams = new Map(allTeams().map((t) => [t.id, t]));
-        const options = [{ value: "", label: "All teams" }, ...allTeams().map((t) => ({ value: `t:${t.id}`, label: teamLabel(t) }))];
-        const agents = allAgents()
-            .filter((a) => !sessionFilter || a.teamId === sessionFilter.slice(2))
-            .toSorted((a, b) => Number(b.running) - Number(a.running) || (b.lastRun ? b.lastRun.startedAt : 0) - (a.lastRun ? a.lastRun.startedAt : 0));
-        return ui.col({ gap: 8 }, [
-            pageHead(view, { title: "Sessions", subtitle: "Each agent keeps one OpenCode session across its runs. Open one to read the conversation and steer the agent.", actions: [ui.select({ key: "loop-session-filter", value: sessionFilter, options, onChange: view.Handler((event) => { sessionFilter = event.value ?? ""; changed.Fire(); }) })] }),
-            ...(agents.length ? agents.map((agent) => {
-                const team = teams.get(agent.teamId);
-                const a = AGENT[agentStatus(agent)] || AGENT.idle;
-                return ui.row({ key: `s-${agent.id}`, gap: 8, py: 6, px: 6, align: "center", radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => openAgent(agent)) }, [
-                    ui.icon(roleIcon(agent.role), { size: 14, color: "icon-weak" }),
-                    ui.text(agent.name, { w: 150, size: 13, color: "text-strong", noWrap: true, truncate: true }),
-                    ui.badge({ key: `sb-${agent.id}`, text: a.label, variant: a.variant }),
-                    ui.text(agent.workingOn || "–", { w: 300, size: 12, color: "text-base", noWrap: true, truncate: true }),
-                    ui.spacer(),
-                    ui.text(team ? teamLabel(team) : "", { size: 11, color: "text-weaker", noWrap: true }),
-                    ui.text(agent.lastRun ? ago(agent.lastRun.startedAt) : "never", { w: 64, size: 11, color: "text-weaker" }),
-                ]);
-            }) : [empty("No agent sessions yet. Create a team to start some.")]),
-        ]);
-    }
 
     // ---- Sidebar: the four sections, with the projects and teams listed under theirs. ----
+    // The sidebar: Projects, each with its teams nested under it. Home is Loop's Dashboard, and OpenCode's own
+    // Sessions list below already lists every agent's session, so neither is repeated here.
+    const collapsed = new Set();
     function sidebarView(view) {
         if (state.kind !== "ready") return null;
-        const item = (key, icon, label, active, onPress, extra) =>
-            ui.row({ key, gap: 8, align: "center", py: 5, px: 8, radius: 6, fill: active ? "surface-selected" : undefined, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
-                ui.icon(icon, { size: 14, color: active ? "icon-base" : "icon-weak" }),
-                ui.text(label, { size: 13, color: active ? "text-strong" : "text-base", weight: active ? "semibold" : "regular", noWrap: true, truncate: true }),
-                ui.spacer(),
-                extra ? ui.text(extra, SMALL) : null,
-            ]);
-        const sub = (key, label, active, onPress, dot, hint) =>
-            ui.row({ key, gap: 8, align: "center", py: 4, px: 8, radius: 6, fill: active ? "surface-selected" : undefined, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
-                ui.box({ w: 7, h: 7, radius: 4, fill: dot || "surface-3" }),
-                ui.text(label, { size: 13, color: active ? "text-strong" : "text-base", noWrap: true, truncate: true }),
-                ui.spacer(),
-                hint ? ui.text(hint, SMALL) : null,
-            ]);
-        // A section: a small caps header with its count and a "+" to add one, then its rows, set apart by space.
-        const group = (key, title, count, add, rows, emptyText) =>
-            ui.col({ key, gap: 1, pt: 12 }, [
-                ui.row({ gap: 6, align: "center", px: 8, pb: 4 }, [
-                    ui.text(`${title} · ${count}`, { size: 11, weight: "semibold", color: "text-weaker" }),
-                    ui.spacer(),
-                    ui.button({ key: `${key}-add`, text: "+", size: "small", variant: "ghost", label: `New ${title.toLowerCase().replace(/s$/, "")}`, onPress: view.Handler(add) }),
-                ]),
-                ...(rows.length ? rows : [ui.text(emptyText, { size: 12, color: "text-weaker", px: 8 })]),
-            ]);
-        const teams = allTeams();
+        const row = (key, opts, children) => ui.row({ key, gap: 8, align: "center", py: 4, radius: 6, fill: opts.active ? "surface-selected" : undefined, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(opts.onPress), ...opts.layout }, children);
+        const label = (text, active, weak) => ui.text(text, { size: 13, color: active ? "text-strong" : weak ? "text-weak" : "text-base", weight: active ? "semibold" : "regular", noWrap: true, truncate: true, grow: 1, shrink: true, minW: 0 });
+        const running = state.data.running;
         return ui.col({ gap: 1, px: 6, py: 6 }, [
-            ui.text(`LOOP · ${state.data.running} running`, { size: 11, weight: "semibold", color: "text-weaker", px: 8, pb: 4 }),
-            item("nav-dashboard", "window-analytics", "Dashboard", section === "dashboard", () => goHome("dashboard")),
-            item("nav-sessions", "speech-bubble", "Sessions", section === "sessions", () => goHome("sessions"), String(allAgents().length)),
-            group("nav-projects", "PROJECTS", projects().length, openNewProject,
-                projects().map((p) => sub(`nav-p-${p.id}`, p.name, section === "projects" && openProject === p.id, () => goHome("projects", p.id), "text-weaker", plural(p.teams.length, "team"))),
-                "No projects yet"),
-            group("nav-teams", "TEAMS", teams.length, () => openNewTeam(projects()[0] && projects()[0].id),
-                teams.map((t) => {
-                    const working = t.project.agents.some((a) => a.teamId === t.id && a.running);
-                    return sub(`nav-t-${t.id}`, t.name, section === "teams" && openTeam === t.id, () => goHome("teams", t.id), HEALTH[t.status.health].fill, working ? "working" : t.project.name);
-                }),
-                "No teams yet"),
+            ui.row({ gap: 6, align: "center", px: 8, pb: 4 }, [
+                ui.button({ key: "nav-projects", text: `PROJECTS · ${projects().length}`, size: "small", variant: "ghost", label: "All projects", onPress: view.Handler(() => goHome("projects")) }),
+                running ? ui.row({ gap: 4, align: "center" }, [ui.box({ w: 6, h: 6, radius: 3, fill: "status-success", loop: "blink:1.4:0.25" }), ui.text(`${running} running`, SMALL)]) : null,
+                ui.spacer(),
+                ui.button({ key: "nav-projects-add", text: "+", size: "small", variant: "ghost", label: "New project", onPress: view.Handler(openNewProject) }),
+            ]),
+            ...(projects().length ? projects().flatMap((p) => {
+                const open = !collapsed.has(p.id);
+                const busy = p.agents.filter((a) => a.running).length;
+                const teams = allTeams().filter((t) => t.projectId === p.id);
+                return [
+                    row(`nav-p-${p.id}`, { active: section === "projects" && openProject === p.id, onPress: () => goHome("projects", p.id), layout: { pl: 2, pr: 8 } }, [
+                        ui.button({ key: `nav-p-${p.id}-fold`, text: open ? "▾" : "▸", size: "small", variant: "ghost", label: open ? `Hide ${p.name}'s teams` : `Show ${p.name}'s teams`, onPress: view.Handler(() => { if (open) collapsed.add(p.id); else collapsed.delete(p.id); changed.Fire(); }) }),
+                        label(p.name, section === "projects" && openProject === p.id),
+                        ui.text(busy ? `${busy} running` : plural(teams.length, "team"), SMALL),
+                    ]),
+                    ...(open ? [
+                        ...teams.map((t) => row(`nav-t-${t.id}`, { active: section === "teams" && openTeam === t.id, onPress: () => goHome("teams", t.id), layout: { pl: 30, pr: 8 } }, [
+                            ui.box({ w: 7, h: 7, radius: 4, fill: HEALTH[t.status.health].fill, ...(t.project.agents.some((a) => a.teamId === t.id && a.running) ? { loop: "blink:1.4:0.25" } : {}) }),
+                            label(t.name, section === "teams" && openTeam === t.id),
+                            ui.text(HEALTH[t.status.health].label.toLowerCase(), SMALL),
+                        ])),
+                        row(`nav-p-${p.id}-new-team`, { onPress: () => openNewTeam(p.id), layout: { pl: 30, pr: 8 } }, [ui.text("+ New team", { size: 12, color: "text-weaker" })]),
+                    ] : []),
+                ];
+            }) : [ui.text("No projects yet: press + to add a folder.", { size: 12, color: "text-weaker", px: 8, wrap: true })]),
         ]);
     }
 
