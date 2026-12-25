@@ -31,6 +31,16 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_BUILD_CHANNEL");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_PACKAGED");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_EMBED_I18N");
+    println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_PRODUCT_NAME");
+    // A white-label build (`OPENCODE_RUNE_PRODUCT_NAME`) generates from a copy of `locales` with
+    // the app's name swapped in (`brand_locales`); every other build reads `locales` as is.
+    let locales = match std::env::var("OPENCODE_RUNE_PRODUCT_NAME") {
+        Ok(name) if !name.is_empty() && name != "OpenCode" => {
+            println!("cargo:rerun-if-changed=locales");
+            brand_locales(Path::new("locales"), &out.join("locales-branded"), &name)?
+        }
+        _ => PathBuf::from("locales"),
+    };
     let bundle_assets = std::env::var_os("OPENCODE_RUNE_BUNDLE_ASSETS").is_some_and(|v| v == "1");
     let bundle_i18n = std::env::var_os("OPENCODE_RUNE_BUNDLE_I18N").is_some_and(|v| v == "1");
     let embed_i18n = std::env::var_os("OPENCODE_RUNE_EMBED_I18N").is_some_and(|v| v == "1");
@@ -49,7 +59,7 @@ fn main() -> io::Result<()> {
         && ((is_macos_or_windows && (bundle_assets || bundle_i18n))
             || (is_linux && (packaged || bundle_assets || bundle_i18n) && !embed_i18n));
     if !bundled {
-        return rune_i18n::codegen::generate(Path::new("locales"), &out);
+        return rune_i18n::codegen::generate(&locales, &out);
     }
     // Packaged macOS (`apps/desktop/scripts/build-app.sh`), Windows
     // (`apps/installer/scripts/package.ps1`), and Linux (`apps/desktop/scripts/package-linux.sh`)
@@ -66,7 +76,7 @@ fn main() -> io::Result<()> {
     let generated = out.join("i18n");
     // Clear previous outputs first so dropped or renamed locales do not linger across rebuilds.
     std::fs::remove_dir_all(&generated).ok();
-    rune_i18n::codegen::generate_later(Path::new("locales"), &out)?;
+    rune_i18n::codegen::generate_later(&locales, &out)?;
 
     // In dev-only `OPENCODE_RUNE_BUNDLE_I18N=1` builds (never in `OPENCODE_RUNE_BUNDLE_ASSETS=1`
     // or packaged builds), expose `OUT_DIR/i18n` so binaries built with a split Cargo
@@ -177,4 +187,82 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Copies `src` to `dst` with "OpenCode" as the app's name replaced by `name` in the `official`
+/// and `rune` message catalogs (one `"key": "value"` per line). Kept as "OpenCode": its products
+/// and parts (Go, Zen, Console, Free, CLI, API), the OpenCode server a message talks about
+/// ("running OpenCode {{version}}", "OpenCode V2"), the About credits and license
+/// (`settings.about.*`), and the updater's migration notes (the updater is off in such builds).
+fn brand_locales(src: &Path, dst: &Path, name: &str) -> io::Result<PathBuf> {
+    const KEPT: [&str; 9] = [
+        "OpenCode Go", "OpenCode Zen", "OpenCode Console", "OpenCode Free", "OpenCode CLI",
+        "OpenCode API", "OpenCode V2", "OpenCode {{version}}", "OpenCode server",
+    ];
+    const KEPT_KEYS: [&str; 2] = ["\"settings.about.", "\"plugin.updater.migration"];
+    // A message's key: the text between its first pair of quotes, if the line holds one.
+    fn key_of(line: &str) -> Option<&str> {
+        let rest = line.trim_start().strip_prefix('"')?;
+        Some(&rest[..rest.find('"')?])
+    }
+    // Keys whose English text keeps an "OpenCode" phrase: their translations stay as written,
+    // since a language's own wording ("OpenCode-Server") can't be matched against `KEPT`.
+    fn kept_keys(dir: &Path) -> io::Result<HashSet<String>> {
+        let Ok(english) = std::fs::read_to_string(dir.join("en.json")) else { return Ok(HashSet::new()) };
+        Ok(english
+            .lines()
+            .filter(|line| KEPT.iter().any(|kept| line.contains(kept)))
+            .filter_map(|line| key_of(line).map(str::to_owned))
+            .collect())
+    }
+    fn copy(src: &Path, dst: &Path, name: &str, brand: bool) -> io::Result<()> {
+        std::fs::create_dir_all(dst)?;
+        let kept = if brand { kept_keys(src)? } else { HashSet::new() };
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let path = entry.path();
+            let to = dst.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                let sub = entry.file_name();
+                copy(&path, &to, name, sub == "official" || sub == "rune")?;
+                continue;
+            }
+            let is_json = path.extension().is_some_and(|e| e == "json");
+            if !(brand && is_json) {
+                write_if_changed(&to, &std::fs::read(&path)?)?;
+                continue;
+            }
+            let english = path.file_name().is_some_and(|f| f == "en.json");
+            let text = std::fs::read_to_string(&path)?;
+            let mut out = String::with_capacity(text.len());
+            for line in text.split_inclusive('\n') {
+                let key = line.trim_start();
+                let kept_here = !english && key_of(line).is_some_and(|k| kept.contains(k));
+                if !line.contains("OpenCode") || kept_here || KEPT_KEYS.iter().any(|k| key.starts_with(k)) {
+                    out.push_str(line);
+                    continue;
+                }
+                // Only the message text changes, never its key (`"…notOpenCode": …`).
+                let Some(split) = line.find("\":").map(|i| i + 2) else {
+                    out.push_str(line);
+                    continue;
+                };
+                out.push_str(&line[..split]);
+                // Mask kept phrases with control characters no catalog uses, swap, unmask.
+                let mut masked = line[split..].to_owned();
+                for (i, kept) in KEPT.iter().enumerate() {
+                    masked = masked.replace(kept, &format!("\u{1}{i}\u{1}"));
+                }
+                let mut swapped = masked.replace("OpenCode", name);
+                for (i, kept) in KEPT.iter().enumerate() {
+                    swapped = swapped.replace(&format!("\u{1}{i}\u{1}"), kept);
+                }
+                out.push_str(&swapped);
+            }
+            write_if_changed(&to, out.as_bytes())?;
+        }
+        Ok(())
+    }
+    copy(src, dst, name, false)?;
+    Ok(dst.to_owned())
 }
