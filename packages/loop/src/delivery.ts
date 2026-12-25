@@ -61,7 +61,7 @@ export const Delivery = {
 }
 
 // The branch pull requests target: the project's base branch when GitHub has it, else the repository's default.
-function remoteBase(cwd: string, baseBranch: string) {
+export function remoteBase(cwd: string, baseBranch: string) {
   const heads = authed(cwd, "ls-remote", "--symref", "origin", "HEAD", `refs/heads/${baseBranch}`)
   if (heads.includes(`refs/heads/${baseBranch}`)) return baseBranch
   const fallback = heads.match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1]
@@ -70,12 +70,12 @@ function remoteBase(cwd: string, baseBranch: string) {
 }
 
 // git with gh's credentials, so pushes act as the account gh is signed in with, as issues do.
-function authed(cwd: string, ...args: string[]) {
+export function authed(cwd: string, ...args: string[]) {
   return execFileSync("git", ["-C", cwd, "-c", "credential.helper=", "-c", `credential.helper=!${gh} auth git-credential`, ...args], { encoding: "utf8", stdio: "pipe" }).trim()
 }
 
 // Keeps a file out of every commit in the repository (its info/exclude), such as an agent's report.
-function hide(cwd: string, file: string) {
+export function hide(cwd: string, file: string) {
   const common = execFileSync("git", ["-C", cwd, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim()
   const exclude = path.join(path.resolve(cwd, common), "info", "exclude")
   const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : ""
@@ -86,7 +86,7 @@ function hide(cwd: string, file: string) {
 
 const slug = (title: string) => title.toLowerCase().replace(/^\w+(\([^)]*\))?:\s*/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "work"
 
-function run(args: string[]) {
+export function run(args: string[]) {
   return new Promise<string>((resolve, reject) =>
     execFile(gh, args, { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
       error ? reject(new Error(`gh ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n")[0]}`)) : resolve(stdout),

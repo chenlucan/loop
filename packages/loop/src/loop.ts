@@ -21,6 +21,7 @@ export const Loop = {
       name,
       github: "",
       pullRequests: false,
+      mergePolicy: "person",
       description: input.description?.trim() ?? "",
       repo,
       baseBranch: isGit ? input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD") : "",
@@ -31,7 +32,7 @@ export const Loop = {
   },
 
   // The name and repository stay as created: worktrees, branches and output folders are named after them.
-  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string; pullRequests?: boolean }) {
+  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string; pullRequests?: boolean; mergePolicy?: "person" | "agents" }) {
     const project = Store.project(id)
     if (!project) throw new Error("Not found")
     if (patch.pullRequests && !project.github) throw new Error("Pull requests need the project's tickets to be GitHub issues first")
@@ -237,6 +238,8 @@ export const Loop = {
       tickets: { todo: count("todo"), doing: count("doing"), review: count("review"), blocked: count("blocked"), done: count("done") },
       doneThisWeek: tickets.filter((i) => i.finishedAt && i.finishedAt > now - 7 * day).length,
       blockedOn: tickets.filter((i) => i.status === "blocked").map((i) => ({ title: i.title, why: i.result })).slice(0, 3),
+      // Approved pull requests waiting for a person to merge them.
+      toMerge: tickets.filter((i) => i.status === "review" && i.review === "approved" && i.pr).map((i) => ({ title: i.title, pr: i.pr, url: i.prUrl })),
       latest: latest ? { at: latest.at, text: `${latest.agentId === "user" ? "You" : (names.get(latest.agentId) ?? "An agent")} ${verb(latest.status, latest.note)} ${latest.title}` } : null,
       lastMovedAt: moved || null,
     }

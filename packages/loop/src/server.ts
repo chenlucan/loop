@@ -70,6 +70,7 @@ const routes: [string, RegExp, Route][] = [
       ...(body.defaultModel !== undefined && { defaultModel: str(body.defaultModel) }),
       ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
       ...(body.pullRequests !== undefined && { pullRequests: body.pullRequests === true }),
+      ...(body.mergePolicy !== undefined && { mergePolicy: body.mergePolicy === "agents" ? ("agents" as const) : ("person" as const) }),
     })],
   // Tickets as GitHub issues: where they would go and as whom, and connecting or disconnecting.
   ["GET", /^\/api\/projects\/([\w]+)\/github$/, async ({ params }) => {

@@ -5,6 +5,7 @@ import { createInterface } from "node:readline"
 import { home, Store, type Agent, type Item, type ItemStatus, type Project } from "./store.ts"
 import { Roles } from "./roles.ts"
 import { Delivery } from "./delivery.ts"
+import { Review } from "./review.ts"
 
 const opencode = process.env.LOOP_OPENCODE ?? "opencode"
 const timeoutMs = Number(process.env.LOOP_RUN_TIMEOUT_MIN ?? 30) * 60_000
@@ -145,6 +146,9 @@ export const Runner = {
         ? Store.takeItem(agent)
         : undefined
     if (item) notes.push(`Ticket: ${item.title}.`)
+    // A reviewer in a project with pull requests reviews one this run.
+    const reviewing = !options.message && !item && agent.itemMode === "plan" ? Review.pick(project, agent) : undefined
+    let review: ReturnType<typeof Review.prepare> | undefined
     let delivery: { branch: string; base: string } | undefined
     let cwd = ""
     try {
@@ -155,6 +159,10 @@ export const Runner = {
       if (!options.message && Delivery.applies(project, agent, item)) {
         delivery = Delivery.prepare(project, agent, cwd, item)
         notes.push(`On branch ${delivery.branch}, from ${delivery.base} on GitHub.`)
+      }
+      if (reviewing) {
+        review = Review.prepare(project, agent, cwd, reviewing)
+        notes.push(`Reviewing pull request #${reviewing.pr}.`)
       }
       // A failed sync doesn't stop the run: the agent works on its branch as it was and is told why.
       if (agent.workspace === "worktree" && agent.syncBeforeRun) {
@@ -179,7 +187,7 @@ export const Runner = {
             `Loop: ${project.name}/${agent.name}`,
             ...(model ? ["--model", model] : []),
             ...(opencodeAgent ? ["--agent", opencodeAgent] : []),
-            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes, item, delivery?.branch),
+            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes, item, delivery?.branch, reviewing && review ? Review.section(reviewing, review, Runner.label(Store.agent(reviewing.agentId) ?? agent)) : ""),
           ],
           { cwd, stdio: ["ignore", "pipe", "pipe"] },
         )
@@ -224,6 +232,7 @@ export const Runner = {
         notes: notes.join("\n"),
       })
     } finally {
+      if (reviewing) Review.release(reviewing)
       log.end()
       inFlight.delete(agent.id)
       running.delete(agent.id)
@@ -233,6 +242,7 @@ export const Runner = {
     if (!finished || !Store.agent(agent.id))
       return { ...run, status: "stopped" as const, finishedAt: Date.now(), cost: result.cost, tokensIn: result.tokensIn, tokensOut: result.tokensOut, reply: "", error: "", notes: "Agent deleted during the run." }
     if (finished.status === "done") Runner.applyReport(agent, item, finished.reply, await deliver(project, agent, cwd, item, delivery, finished.reply))
+    if (finished.status === "done" && reviewing && review) await Review.apply(project, agent, reviewing, review.head, finished.reply).catch((error) => console.error(`Review: ${error instanceof Error ? error.message : error}`))
     if (changed && finished.status === "done") outputChanged.forEach((listener) => listener(agent))
     return finished
   },
@@ -246,7 +256,7 @@ async function deliver(project: Project, agent: Agent, cwd: string, item: Item |
   try {
     const opened = await Delivery.publish(project, agent, cwd, item, delivery, report.note)
     if (!opened) return {}
-    return { status: "review", agentId: agent.id, pr: opened.pr, prUrl: opened.url, result: `Pull request #${opened.pr}${report.note ? `: ${report.note}` : ""}` }
+    return { status: "review", agentId: agent.id, pr: opened.pr, prUrl: opened.url, review: "", result: `Pull request #${opened.pr}${report.note ? `: ${report.note}` : ""}` }
   } catch (error) {
     return { status: "blocked", agentId: agent.id, result: `Couldn't open the pull request: ${error instanceof Error ? error.message : error}` }
   }
@@ -387,7 +397,7 @@ function buildChatPrompt(project: Project, agent: Agent, cwd: string, message: s
   ].join("\n\n")
 }
 
-function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[], item: Item | undefined, ticketBranch?: string) {
+function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[], item: Item | undefined, ticketBranch?: string, reviewSection = "") {
   const absolute = (file: string) => path.resolve(project.repo, file)
   const since = lastStartedAt ? `Your previous run started ${Math.round((Date.now() - lastStartedAt) / 60_000)} minutes ago.` : "This is your first run."
   const schedule = agent.intervalMinutes > 0 ? `You run every ${agent.intervalMinutes} minutes.` : "You run when started by hand."
@@ -400,8 +410,9 @@ function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt:
     `## Other agents' latest outputs\n\nOne file per agent, named after the agent: ${Runner.sharedOutputs(project)}`,
     teamSection(project, agent),
     boardSection(project, agent, item),
+    reviewSection,
     claimsSection(project, agent),
-    `## This run\n\n${item ? `Work on your ticket (above).${agent.task ? ` Standing instructions: ${agent.task}` : ""}` : agent.task || "Follow the \"Each run\" section of your role."}`,
+    `## This run\n\n${reviewSection ? "Review the pull request above and end with your Review line." : item ? `Work on your ticket (above).${agent.task ? ` Standing instructions: ${agent.task}` : ""}` : agent.task || "Follow the \"Each run\" section of your role."}`,
     [
       "## Where you work",
       "",

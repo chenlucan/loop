@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from "node:child_process"
 import { Delivery } from "./delivery.ts"
+import { Review } from "./review.ts"
 import { Store, type Item, type ItemChange, type Project } from "./store.ts"
 
 // Tickets as GitHub issues. A connected project's tickets are the issues labeled `loop` in its repository:
@@ -117,6 +118,7 @@ export const GitHub = {
     if (newest) since.set(project.id, newest)
     // Tickets in review: done when their pull request merged, blocked when it was closed without merging.
     for (const item of Store.items(project.id).filter((i) => i.status === "review" && i.pr)) {
+      await Review.mergeIfReady(project, item)
       const state = await Delivery.state(project.github, item.pr)
       if (state === "MERGED") Store.updateItem(item.id, { status: "done", result: `Merged in pull request #${item.pr}.` }, item.agentId || "user")
       if (state === "CLOSED") Store.updateItem(item.id, { status: "blocked", result: `Pull request #${item.pr} was closed without merging.` }, item.agentId || "user")
@@ -217,7 +219,7 @@ async function sendStatus(repo: string, issue: number, from: string, to: string,
   if (from === "done") await run(["issue", "reopen", n, "-R", repo])
   if (to === "doing") {
     await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:doing", "--remove-label", "loop:blocked,loop:review"])
-    await say(from === "doing" ? `${who}: in progress${note ? ` — ${note}` : ""}` : `${who} started this.${note ? ` ${note}` : ""}`)
+    await say(from === "review" ? `${who}: ${note || "changes requested"}` : from === "doing" ? `${who}: in progress${note ? ` — ${note}` : ""}` : `${who} started this.${note ? ` ${note}` : ""}`)
   }
   if (to === "blocked") {
     await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:blocked", "--remove-label", "loop:doing,loop:review"])
@@ -226,7 +228,7 @@ async function sendStatus(repo: string, issue: number, from: string, to: string,
   if (to === "review") {
     await ensureLabel(repo, "loop:review", "1d76db")
     await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:review", "--remove-label", "loop:doing,loop:blocked"])
-    await say(`${who}: ready for review${note ? ` — ${note}` : ""}`)
+    await say(from === "review" ? `${who}: ${note}` : `${who}: ready for review${note ? ` — ${note}` : ""}`)
   }
   if (to === "todo") {
     await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked,loop:review"])
