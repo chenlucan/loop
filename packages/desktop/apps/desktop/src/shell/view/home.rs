@@ -66,7 +66,12 @@ enum Tier {
 
 impl Tier {
     fn of(window_w: f32) -> Tier {
-        if window_w >= LG {
+        // A white-label build in the sidebar layout (`OPENCODE_RUNE_TAB_LAYOUT`, Loop's) keeps Home in
+        // one column at every width, as Medium already lays it out: the app sidebar is the only
+        // sidebar, the project picker sits in the search field, and Settings and Help at the foot.
+        if window_w >= LG && option_env!("OPENCODE_RUNE_TAB_LAYOUT").is_some() {
+            Tier::Medium
+        } else if window_w >= LG {
             Tier::Wide
         } else if window_w >= MD {
             Tier::Medium

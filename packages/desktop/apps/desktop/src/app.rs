@@ -296,7 +296,7 @@ impl App {
 
     fn finish_bootstrap(&mut self, allow_knob_args: bool) {
         appearance::apply_args(self);
-        if let Some(layout) = arg("--tab-layout") {
+        if let Some(layout) = arg("--tab-layout").or_else(|| option_env!("OPENCODE_RUNE_TAB_LAYOUT").map(str::to_owned)) {
             // `horizontal` shows Tabs, `vertical` the Sidebar sorted by Manual (side tabs).
             use crate::settings::new_navigation::{NavMode, SidebarSort};
             let side = layout_state::TabLayout::parse(Some(&layout)) == layout_state::TabLayout::Vertical;
