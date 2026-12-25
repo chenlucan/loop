@@ -85,6 +85,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const allAgents = () => projects().flatMap((p) => p.agents);
     const findProject = (id) => projects().find((p) => p.id === id);
     const findTeam = (id) => allTeams().find((t) => t.id === id);
+    const teamLabel = (team) => `${team.project.name} / ${team.name}`;
     const openAgent = (agent) => Tabs.Open({ sessionId: `ses_loop_${agent.id}` });
     const openAgentId = (id) => Tabs.Open({ sessionId: `ses_loop_${id}` });
 
@@ -123,6 +124,7 @@ module.exports = plugin.defineWindow((ctx) => {
         detail = null;
         loadDetail();
         if (next === "dashboard") loadMetrics();
+        if (next === "projects") loadSuggestions();
         changed.Fire();
     }
 
@@ -135,6 +137,21 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Data that only some views need: progress, a project's tickets and activity, and run costs. ----
     let detail = null;
     let metrics = null;
+    // OpenCode's git projects that aren't in Loop yet, shown on the Projects page.
+    let suggestions = [];
+
+    function loadSuggestions() {
+        if (state.kind !== "ready") return;
+        const base = state.base;
+        task.spawn(async () => {
+            const res = await Http.FetchAsync({ url: `${base}/api/opencode-projects`, timeout: 30 }).catch(() => null);
+            const next = res && res.ok ? res.json ?? JSON.parse(res.text) : [];
+            if (JSON.stringify(next) !== JSON.stringify(suggestions)) {
+                suggestions = next;
+                changed.Fire();
+            }
+        });
+    }
     let metricsDays = 7;
 
     function scopeIds() {
@@ -183,6 +200,7 @@ module.exports = plugin.defineWindow((ctx) => {
             await task.wait(5);
             loadDetail();
             if (section === "dashboard" && tick % 3 === 0) loadMetrics();
+            if (section === "projects" && !openProject && tick % 2 === 0) loadSuggestions();
         }
     });
 
@@ -225,7 +243,9 @@ module.exports = plugin.defineWindow((ctx) => {
         return [{ value: "", label: emptyLabel || "Project default" }, ...[...new Set([current, ...models].filter(Boolean))].map((m) => ({ value: m, label: m }))];
     }
 
-    // ---- Dialogs. Each is one explicit state: closed → editing → submitting → (closed | editing with an error). ----
+    // ---- Dialogs. Each is one explicit state: closed → editing → submitting → (closed | editing with an error).
+    // Dialogs render directly, not through `view.Memo`: a memoized dialog doesn't move the keyboard focus to the field
+    // that is clicked, so its fields can't be typed in. ----
     const field = (label, key, editor, extra) => ui.col({ gap: 4 }, [ui.text(label, LABEL), ui.field({ key, w: "full", editor, ...(extra || {}) })]);
     const selectField = (label, key, value, options, onChange) => ui.col({ gap: 4 }, [ui.text(label, LABEL), ui.select({ key, value, options, onChange })]);
     const errorText = (message) => (message ? ui.text(message, { size: 12, color: "status-danger", wrap: true }) : null);
@@ -276,13 +296,13 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "New project",
         size: "tall",
         onDismiss: () => (newProject = { tag: "closed" }),
-        render: (view) => view.Memo("new-project", changed.Version(), () => {
+        render: (view) => {
             if (newProject.tag === "closed") return null;
             const busy = newProject.tag === "submitting";
             return ui.col({ key: "loop-np", w: "full", fill: "bg-base" }, [
                 ui.dialogHeader({ key: "loop-np-header", title: "New project", description: "A project is what your agents build: one git repository, and the files that describe its purpose and design." }),
                 body("loop-np-body", [
-                    field("Name (letters, digits, '.', '_', '-')", "loop-np-name", projName, { placeholder: "trading-bot" }),
+                    field("Name (empty: the folder's name)", "loop-np-name", projName, { placeholder: "trading-bot" }),
                     field("What it is", "loop-np-description", projDescription, { multiline: true, placeholder: "A momentum trading strategy for US equities, from research to paper trading" }),
                     ui.col({ gap: 4 }, [
                         ui.text("Git repository folder", LABEL),
@@ -291,6 +311,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             ui.button({ key: "loop-np-choose", text: "Choose…", size: "small", variant: "outline", onPress: view.Handler(() => task.spawn(async () => {
                                 const dir = await Workspace.PickDirectoryAsync({ title: "Choose the project's git repository" }).catch(() => null);
                                 if (dir) projRepo.SetText(dir);
+                                if (dir && !projName.Text().trim()) projName.SetText(dir.split(/[\\/]/).filter(Boolean).pop() || "");
                                 changed.Fire();
                             })) }),
                         ]),
@@ -313,7 +334,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         defaultModel: editing.model,
                     }), (project) => project && go("projects", project.id))),
             ]);
-        }),
+        },
     });
 
     // Edit project. The name and repository stay as created: worktrees and branches are named after them.
@@ -337,7 +358,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Edit project",
         size: "tall",
         onDismiss: () => (editProject = { tag: "closed" }),
-        render: (view) => view.Memo("edit-project", changed.Version(), () => {
+        render: (view) => {
             if (editProject.tag === "closed") return null;
             const busy = editProject.tag === "submitting";
             const project = editProject.project;
@@ -361,7 +382,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         defaultModel: editing.model,
                     }))),
             ]);
-        }),
+        },
     });
 
     // New team: the team, its agents ("role count every", one per line) and the tickets it starts with.
@@ -397,7 +418,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "New team",
         size: "tall",
         onDismiss: () => (newTeam = { tag: "closed" }),
-        render: (view) => view.Memo("new-team", changed.Version(), () => {
+        render: (view) => {
             if (newTeam.tag === "closed") return null;
             const busy = newTeam.tag === "submitting";
             return ui.col({ key: "loop-nt", w: "full", fill: "bg-base" }, [
@@ -425,7 +446,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         items: teamTasks.Text(),
                     }), (result) => result && result.team && go("teams", result.team.id))),
             ]);
-        }),
+        },
     });
 
     // Edit team: its name and mission.
@@ -446,7 +467,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Edit team",
         size: "normal",
         onDismiss: () => (editTeam = { tag: "closed" }),
-        render: (view) => view.Memo("edit-team", changed.Version(), () => {
+        render: (view) => {
             if (editTeam.tag === "closed") return null;
             const busy = editTeam.tag === "submitting";
             return ui.col({ key: "loop-et", w: "full", fill: "bg-base" }, [
@@ -455,7 +476,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 footer(view, "loop-et", busy, "Save", "Saving…", () =>
                     submitDialog(() => editTeam, (v) => (editTeam = v), (editing) => send("PATCH", `/api/teams/${editing.team.id}`, { name: editTeamName.Text().trim(), mission: editTeamMission.Text() }))),
             ]);
-        }),
+        },
     });
 
     // Add tickets: one per line ("title :: detail"), for one team or any team in the project.
@@ -474,7 +495,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Add tickets",
         size: "normal",
         onDismiss: () => (addTasks = { tag: "closed" }),
-        render: (view) => view.Memo("add-tickets", changed.Version(), () => {
+        render: (view) => {
             if (addTasks.tag === "closed") return null;
             const busy = addTasks.tag === "submitting";
             const project = findProject(addTasks.projectId);
@@ -492,7 +513,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 footer(view, "loop-at", busy, "Add", "Adding…", () =>
                     submitDialog(() => addTasks, (v) => (addTasks = v), (editing) => send("POST", `/api/projects/${editing.projectId}/items`, { teamId: editing.teamId, items: tasksText.Text() }))),
             ]);
-        }),
+        },
     });
 
     // Add agents to a team.
@@ -519,7 +540,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Add agents",
         size: "normal",
         onDismiss: () => (addAgents = { tag: "closed" }),
-        render: (view) => view.Memo("add-agents", changed.Version(), () => {
+        render: (view) => {
             if (addAgents.tag === "closed") return null;
             const busy = addAgents.tag === "submitting";
             return ui.col({ key: "loop-add", w: "full", fill: "bg-base" }, [
@@ -552,7 +573,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         teamId: editing.team.id,
                     }))),
             ]);
-        }),
+        },
     });
 
     // Agent settings. The instructions field comes first so it takes the keyboard when the dialog opens.
@@ -582,7 +603,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Agent settings",
         size: "tall",
         onDismiss: () => (editAgent = { tag: "closed" }),
-        render: (view) => view.Memo("agent-settings", changed.Version(), () => {
+        render: (view) => {
             if (editAgent.tag === "closed") return null;
             const agent = editAgent.agent;
             const busy = editAgent.tag === "submitting";
@@ -625,7 +646,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         teamId: editing.teamId,
                     }))),
             ]);
-        }),
+        },
     });
 
     // Confirm a delete: idle → confirming → working → (closed | confirming with an error).
@@ -642,7 +663,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Confirm",
         size: "small",
         onDismiss: () => (confirm = { tag: "closed" }),
-        render: (view) => view.Memo("confirm", changed.Version(), () => {
+        render: (view) => {
             if (confirm.tag === "closed") return null;
             const busy = confirm.tag === "working";
             return ui.col({ key: "loop-confirm", w: "full", fill: "bg-base" }, [
@@ -669,7 +690,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     }) }),
                 ]),
             ]);
-        }),
+        },
     });
 
     // ---- Home ----
@@ -741,7 +762,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Dashboard: progress for the whole Loop, one project or one team. ----
     function dashboard(view) {
         if (!projects().length) return empty("Loop runs teams of AI agents on your projects. Start with a project: a git repository and the files that describe what it's for.", button(view, "loop-dash-new-project", "New project", openNewProject, "primary"));
-        const options = [{ value: "", label: "All projects" }, ...projects().flatMap((p) => [{ value: `p:${p.id}`, label: p.name }, ...p.teams.map((t) => ({ value: `t:${t.id}`, label: `${p.name} › team ${t.name}` }))])];
+        const options = [{ value: "", label: "All projects" }, ...projects().flatMap((p) => [{ value: `p:${p.id}`, label: p.name }, ...p.teams.map((t) => ({ value: `t:${t.id}`, label: `${p.name} / ${t.name}` }))])];
         const picker = ui.select({ key: "loop-scope", value: scope, options, onChange: view.Handler((event) => {
             scope = event.value ?? "";
             detail = null;
@@ -850,11 +871,26 @@ module.exports = plugin.defineWindow((ctx) => {
     function projectsList(view) {
         return ui.col({ gap: 10 }, [
             pageTitle(view, null, "Projects", "A project is what your agents build: a git repository, the files that describe its purpose and design, and its tickets.", [button(view, "loop-new-project", "New project", openNewProject, "primary")]),
-            ...(projects().length ? projects().map((p) => ui.col({ ...ROW, key: `pr-${p.id}`, onPress: view.Handler(() => go("projects", p.id)) }, [
+            ...(projects().length ? [] : [empty("No projects yet. Create one, or add one of your OpenCode projects below.")]),
+            ...projects().map((p) => ui.col({ ...ROW, key: `pr-${p.id}`, onPress: view.Handler(() => go("projects", p.id)) }, [
                 ui.row({ gap: 8, align: "center" }, [ui.text(p.name, NAME), ui.text(p.repo, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 380 }), ui.spacer(), ui.text(`${plural(p.teams.length, "team")} · ${plural(p.agents.length, "agent")}`, LABEL)]),
                 ui.text(p.description || "No description yet: edit the project to say what it is.", { size: 12, color: p.description ? "text-base" : "text-weaker", wrap: true, maxLines: 2, truncate: true, w: 700 }),
                 ui.row({ gap: 10, align: "center" }, [progressBar(p.board, 240), ui.text(countsLine(p.board), LABEL)]),
-            ])) : [empty("No projects yet.")]),
+            ])),
+            suggestions.length ? ui.col({ gap: 4, pt: 10 }, [
+                ui.text("YOUR OPENCODE PROJECTS, NOT IN LOOP YET", SMALL),
+                ui.text("Git projects you opened in OpenCode. Projects you add in OpenCode from now on join Loop by themselves.", { size: 12, color: "text-weak", wrap: true, w: 700 }),
+                ...suggestions.slice(0, 12).map((sug) => ui.row({ key: `sug-${sug.id}`, gap: 8, align: "center", py: 3 }, [
+                    ui.text(sug.name, { w: 180, size: 13, color: "text-strong", noWrap: true, truncate: true }),
+                    ui.text(sug.path, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 400 }),
+                    ui.spacer(),
+                    button(view, `sug-${sug.id}-add`, "Add to Loop", () => send("POST", "/api/projects", { repo: sug.path }).then((res) => {
+                        loadSuggestions();
+                        const created = res && res.ok ? res.json ?? JSON.parse(res.text) : null;
+                        if (created && created.id) go("projects", created.id);
+                    })),
+                ])),
+            ]) : null,
         ]);
     }
 
@@ -920,7 +956,6 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Teams ----
     function teamsList(view) {
         const teams = allTeams();
-        const many = projects().length > 1;
         return ui.col({ gap: 10 }, [
             pageTitle(view, null, "Teams", "A team is a group of agents with a shared mission, working on one project's tickets. Leads and reviewers plan; the others take tickets one at a time.", [button(view, "loop-new-team", "New team", () => openNewTeam(projects()[0] && projects()[0].id), "primary")]),
             ...(teams.length ? teams.map((team) => {
@@ -928,7 +963,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const paused = agents.length > 0 && agents.every((a) => !a.enabled);
                 const running = agents.filter((a) => a.running).length;
                 return ui.col({ ...ROW, key: `tl-${team.id}`, onPress: view.Handler(() => go("teams", team.id)) }, [
-                    ui.row({ gap: 8, align: "center" }, [ui.text(team.name, NAME), many ? ui.text(`in ${team.project.name}`, LABEL) : ui.text(`in ${team.project.name}`, SMALL), ui.spacer(), ui.text(`${plural(agents.length, "agent")} · ${running} running${paused ? " · paused" : ""}`, LABEL)]),
+                    ui.row({ gap: 8, align: "center" }, [ui.text(teamLabel(team), NAME), ui.spacer(), ui.text(`${plural(agents.length, "agent")} · ${running} running${paused ? " · paused" : ""}`, LABEL)]),
                     team.mission ? ui.text(team.mission, { size: 12, color: "text-base", wrap: true, maxLines: 2, truncate: true, w: 700 }) : null,
                     ui.row({ gap: 10, align: "center" }, [progressBar(team.board, 240), ui.text(countsLine(team.board), LABEL)]),
                 ]);
@@ -943,7 +978,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const d = detailFor();
         const tickets = d && d.board ? d.board.items.filter((i) => i.teamId === team.id) : null;
         return ui.col({ gap: 14 }, [
-            pageTitle(view, { label: "Teams", go: () => go("teams") }, `${team.name}`, team.mission || "No mission yet: edit the team to give its agents one.", [
+            pageTitle(view, { label: "Teams", go: () => go("teams") }, teamLabel(team), team.mission || "No mission yet: edit the team to give its agents one.", [
                 button(view, `${team.id}-edit`, "Edit", () => openEditTeam(team), "ghost"),
                 project.teams.length > 1 ? button(view, `${team.id}-delete`, "Delete", () => askConfirm(`Delete team ${team.name}?`, `This deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams")), "ghost") : null,
                 agents.length ? button(view, `${team.id}-pause`, paused ? "Resume team" : "Pause team", () => post(`/api/teams/${team.id}/${paused ? "resume" : "pause"}`), "ghost") : null,
@@ -985,7 +1020,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Sessions: every agent's OpenCode session, newest activity first. ----
     function sessionsList(view) {
         const teams = new Map(allTeams().map((t) => [t.id, t]));
-        const options = [{ value: "", label: "All" }, ...projects().flatMap((p) => [{ value: `p:${p.id}`, label: p.name }, ...p.teams.map((t) => ({ value: `t:${t.id}`, label: `${p.name} › team ${t.name}` }))])];
+        const options = [{ value: "", label: "All" }, ...projects().flatMap((p) => [{ value: `p:${p.id}`, label: p.name }, ...p.teams.map((t) => ({ value: `t:${t.id}`, label: `${p.name} / ${t.name}` }))])];
         const agents = allAgents()
             .filter((a) => !sessionFilter || (sessionFilter.startsWith("p:") ? a.projectId === sessionFilter.slice(2) : a.teamId === sessionFilter.slice(2)))
             .toSorted((a, b) => Number(b.running) - Number(a.running) || (b.lastRun ? b.lastRun.startedAt : 0) - (a.lastRun ? a.lastRun.startedAt : 0));
@@ -1000,7 +1035,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const status = agentStatus(agent);
                 return ui.row({ key: `s-${agent.id}`, gap: 8, py: 5, px: 4, align: "center", radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => openAgent(agent)) }, [
                     ui.row({ w: COLS[0], gap: 6, align: "center" }, [ui.box({ w: 6, h: 6, radius: 3, fill: statusColor(status) }), ui.text(agent.name, { size: 12, color: "text-strong", noWrap: true, truncate: true }), ui.text(agent.shortID, SMALL)]),
-                    ui.text(team ? `${team.name} · ${team.project.name}` : "", { w: COLS[1], size: 12, color: "text-weak", noWrap: true, truncate: true }),
+                    ui.text(team ? teamLabel(team) : "", { w: COLS[1], size: 12, color: "text-weak", noWrap: true, truncate: true }),
                     ui.text(status, { w: COLS[2], size: 12, color: "text-weak" }),
                     ui.text(agent.workingOn || "–", { w: COLS[3], size: 12, color: "text-base", noWrap: true, truncate: true }),
                     ui.text(agent.lastRun ? ago(agent.lastRun.startedAt) : "never", { w: COLS[4], size: 12, color: "text-weak" }),
@@ -1009,26 +1044,33 @@ module.exports = plugin.defineWindow((ctx) => {
         ]);
     }
 
-    // ---- Sidebar: the four sections, then each team's agents. ----
+    // ---- Sidebar: the four sections, with the projects and teams listed under theirs. ----
     function sidebarView(view) {
         if (state.kind !== "ready") return null;
-        const counts = { dashboard: "", projects: String(projects().length), teams: String(allTeams().length), sessions: String(allAgents().length) };
-        const groups = allTeams().map((team) => ({ team, agents: team.project.agents.filter((a) => a.teamId === team.id) })).filter((g) => g.agents.length);
-        return ui.col({ gap: 2, px: 8, py: 6 }, [
-            ui.text(`Loop · ${state.data.running} running`, SMALL),
-            ...SECTIONS.map((s) => ui.row({ key: `nav-${s.id}`, gap: 6, align: "center", py: 3, px: 4, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => goHome(s.id)) }, [
-                ui.text(s.label, { size: 12, color: section === s.id ? "text-strong" : "text-base", weight: section === s.id ? "semibold" : "regular" }),
+        const item = (key, label, active, onPress, extra) =>
+            ui.row({ key, gap: 6, align: "center", py: 3, px: 4, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
+                ui.text(label, { size: 12, color: active ? "text-strong" : "text-base", weight: active ? "semibold" : "regular", noWrap: true, truncate: true }),
                 ui.spacer(),
-                ui.text(counts[s.id], SMALL),
-            ])),
-            ...groups.flatMap((g) => [
-                ui.text(projects().length > 1 ? `${g.team.project.name} · ${g.team.name}` : g.team.name, { key: `sg-${g.team.id}`, size: 11, color: "text-weak", pt: 6 }),
-                ...g.agents.map((agent) => ui.row({ key: agent.id, gap: 6, align: "center", py: 3, px: 4, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => openAgent(agent)) }, [
-                    ui.box({ w: 6, h: 6, radius: 3, fill: statusColor(agentStatus(agent)) }),
-                    ui.text(agent.name, { size: 12, color: "text-base" }),
-                    ui.text(agent.shortID, SMALL),
-                ])),
-            ]),
+                extra ? ui.text(extra, SMALL) : null,
+            ]);
+        const sub = (key, label, active, onPress, dot) =>
+            ui.row({ key, gap: 6, align: "center", py: 2, pl: 14, pr: 4, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(onPress) }, [
+                dot ? ui.box({ w: 6, h: 6, radius: 3, fill: dot }) : null,
+                ui.text(label, { size: 12, color: active ? "text-strong" : "text-weak", noWrap: true, truncate: true }),
+            ]);
+        const teams = allTeams();
+        return ui.col({ gap: 1, px: 8, py: 6 }, [
+            ui.text(`Loop · ${state.data.running} running`, SMALL),
+            item("nav-dashboard", "Dashboard", section === "dashboard", () => goHome("dashboard")),
+            item("nav-projects", "Projects", section === "projects" && !openProject, () => goHome("projects"), String(projects().length)),
+            ...projects().map((p) => sub(`nav-p-${p.id}`, p.name, section === "projects" && openProject === p.id, () => goHome("projects", p.id))),
+            item("nav-teams", "Teams", section === "teams" && !openTeam, () => goHome("teams"), String(teams.length)),
+            ...teams.map((t) => {
+                const agents = t.project.agents.filter((a) => a.teamId === t.id);
+                const dot = agents.some((a) => a.running) ? "status-warning" : agents.length && agents.every((a) => !a.enabled) ? "text-weaker" : null;
+                return sub(`nav-t-${t.id}`, teamLabel(t), section === "teams" && openTeam === t.id, () => goHome("teams", t.id), dot);
+            }),
+            item("nav-sessions", "Sessions", section === "sessions", () => goHome("sessions"), String(allAgents().length)),
         ]);
     }
 
