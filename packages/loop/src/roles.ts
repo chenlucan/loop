@@ -55,10 +55,14 @@ Update your output file with what you did, what you found, and what you plan nex
 `
 
 // Roles that advise rather than build start read-only: they read everything and write only their output file.
+const planners = new Set(["lead", "team-lead", "tech-lead", "manager", "architect", "planner", "scrum-master"])
 const advisory = new Set(["ceo", "cto", "cfo", "coo", "bd", "lawyer", "legal", "pm", "product-manager", "ticket-manager", "reviewer", "analyst"])
 
 export const Roles = {
   defaultPermissions: (role: string) => (advisory.has(role.toLowerCase()) ? ("readonly" as const) : ("builder" as const)),
+
+  // Leads and reviewers plan the board instead of taking items, even when they may edit files.
+  defaultItemMode: (role: string) => (advisory.has(role.toLowerCase()) || planners.has(role.toLowerCase()) ? ("plan" as const) : ("take" as const)),
 
   // Creates `<rolesDir>/<role>.md` from a starter template when missing and returns its path.
   ensure: (repo: string, rolesDir: string, role: string) => {
