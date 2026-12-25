@@ -1,0 +1,229 @@
+# Loop: design
+
+Loop is a desktop app for running a digital team on a project. On one side is the project: a git repository and the files that describe its purpose and design. On the other side are models from any provider OpenCode connects to. In between is the team: any number of agents, each with an ID, a role, a task, inputs, an output, a schedule, permissions and a model. Loop runs them on their schedules. The user watches the whole team from one screen, opens any agent's conversation to read what it did and steer it, and spawns more agents in one step.
+
+Out of scope for now: user login. Planned but not built yet: a metrics dashboard (section 3).
+
+## 1. What we have: OpenCode
+
+OpenCode already does the hard part of running a coding agent:
+
+| Need | What OpenCode provides | How Loop uses it |
+|---|---|---|
+| Models and providers | `@opencode/ai`: about 38 providers, plus subscription sign-ins (GitHub Copilot, ChatGPT, Google AI plan, Claude Agent), API keys, local models (Ollama, LM Studio, vLLM) and OpenAI-compatible gateways | Loop never talks to a model. It passes `--model provider/model` and lists choices with `opencode models` |
+| The agent loop | Event-sourced sessions on SQLite; one model call per step; tools for reading, editing, shell, search; compaction when context fills | One OpenCode session per Loop agent. Each scheduled tick adds a message to that session, so the agent remembers earlier ticks |
+| A runner | `opencode run --session <id> --model <m> --format json --auto <message>` runs one prompt, creates the session if needed, and streams JSON events (`step_start`, `text`, tool events, `step_finish` with cost and tokens) | Loop starts one `opencode run` process per tick, in the agent's working folder, and records the events |
+| A background service | One `opencode` server per machine owns sessions and credentials; `opencode run` connects to it | Loop shares the user's existing service, so providers the user connected work for every agent |
+| Worktrees | `git worktree` support in OpenCode and in git | Loop creates one worktree per writing agent itself, so its paths and branch names stay predictable |
+
+What OpenCode does not have, and Loop adds: projects that group agents, roles as files, schedules per agent, declared inputs and outputs, a fleet view, and a scheduler that keeps many agents running without stepping on each other.
+
+## 2. What we are building
+
+```
+             browser (fleet view, agent zoom)        loop CLI
+                         │  HTTP + JSON                  │
+                         ▼                               ▼
+   ┌─────────────────────────────── loop server (Node) ──────────────────────────────┐
+   │  API ── Store (node:sqlite: projects, agents, runs)                             │
+   │   │                                                                             │
+   │  Scheduler ── every 15 s: find due agents, respect concurrency limit            │
+   │   │                                                                             │
+   │  Runner ── prepare workspace (git worktree) ── build prompt ── spawn            │
+   │              opencode run --session ses_loop_<agent> --model <m> --format json  │
+   │            ── parse JSON events ── save run, log, output                        │
+   └─────────────────────────────────────────┬───────────────────────────────────────┘
+                                             │ child processes
+                                             ▼
+                       opencode background service (models, sessions, tools)
+```
+
+### Concepts
+
+**Project.** A named piece of work tied to one git repository.
+- `repo`: path to the git repository.
+- `baseBranch`: the branch worktrees start from (default: the repo's current branch).
+- `contextFiles`: files that describe the project's purpose and design, for example `docs/vision.md` and `docs/architecture.md`. Every agent is told to read them.
+- `rolesDir`: where role files live, default `roles/` inside the repo. Role files are versioned and reviewed like code.
+
+**Role.** A markdown file, `<rolesDir>/<role>.md`, that says who the agent is, what it cares about and what it must not do. Adding an agent with role `CEO` reads `roles/CEO.md` by default. If the file doesn't exist, Loop creates it from a starter template the user can edit.
+
+**Agent.** One worker in a project.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `name` | Display name, unique in the project | `<role>-<n>` |
+| `role` | Role name | required |
+| `roleFile` | Path of the role file | `<rolesDir>/<role>.md` |
+| `task` | What to do on each run | from the role file |
+| `inputs` | Files or folders to read first, on top of the project's context files | none |
+| `output` | File the agent must write or update on each run | `loop/out/<name>.md` |
+| `intervalMinutes` | How often it runs; 0 means only when started by hand | 60 |
+| `model` | `provider/model` from `opencode models`; can change at any time | the project default |
+| `workspace` | `worktree`: its own git worktree and branch `loop/<name>`; `repo`: works in the repo folder directly | `worktree` |
+| `repo` | A different repository for this agent | the project's repo |
+| `enabled` | Whether the scheduler runs it | true |
+
+**Agent ID.** Every agent has a short, permanent ID such as `#5f61aa`, shown next to its name (`quant-dev-3 #5f61aa`) everywhere: cards, conversation, logs. The ID makes it clear which work belongs to which agent:
+- **Branch:** `loop/<project>/<agent>`.
+- **Commits:** in an agent's own worktree, git's author is set to `quant-dev-3 (Loop #5f61aa)` with email `loop-5f61aa@agents.loop`, and every commit message ends with the trailer `Loop-Agent: quant-dev-3 #5f61aa`. So `git log --author='#5f61aa'` or a search for the trailer finds an agent's work, even after it is merged.
+- **Output file:** starts with the agent's name and ID.
+- **Current work:** each reply starts with `Working on: <ticket, PR, file or topic>`, and the card shows that line, so the fleet view says what every agent is doing right now.
+- **OpenCode session:** `ses_loop_<id>`.
+
+**Run.** One tick of one agent: when it started and ended, status (`running`, `done`, `failed`), model used, cost and tokens, the agent's final reply, and the full event log.
+
+### How a run works
+
+1. The scheduler finds agents that are enabled, not running, and due (`last start + interval ≤ now`). It starts at most `LOOP_CONCURRENCY` runs at once (default 4) and queues the rest.
+2. The runner prepares the workspace. For `worktree` agents it creates `~/.loop/worktrees/<project>/<agent>` on branch `loop/<agent>` the first time, then reuses it.
+3. It builds the message: the role file's text, the project context files and inputs to read, the task, the output path, and the time since the last run. The prompt says what to do; the agent reads the files itself.
+4. It spawns `opencode run` in the workspace with the agent's model and a stable session ID, `ses_loop_<agentId>`, so the agent keeps its history between runs.
+5. It reads the JSON events as they arrive, stores them under `~/.loop/runs/<runId>.jsonl`, and records the run's result, cost and tokens.
+6. The UI shows the agent's output file, read from its workspace.
+
+### Talking to an agent
+
+Clicking an agent's card opens its conversation: the agent's OpenCode session, rendered as a chat thread.
+- Every scheduled run appears as a collapsed "Scheduled run" message (the full prompt opens on click), followed by the agent's replies and its tool calls (file reads, edits, shell commands) with their status.
+- A message box at the bottom lets the user steer the agent:
+  - **If the agent is running**, the message is added to the live run with OpenCode's `POST /api/session/<id>/prompt`; OpenCode delivers it at the next safe point, so the agent changes course mid-run.
+  - **If it is idle**, Loop starts a run whose prompt is the user's message, with the agent's usual folder, model and permissions. It is recorded like any run, with the note "Message from you".
+- The thread refreshes while the agent works. Settings, output file, runs, changes and role file stay one click away, in tabs beside the conversation.
+
+### Why agents don't conflict
+
+- Each writing agent has its own worktree and branch. Twenty quant developers produce twenty branches, never edits to one folder.
+- Every agent writes its own output file.
+- Agents share knowledge through git: the base branch, the project files and each other's output files. Merging a branch is a human decision for now.
+
+### Safety, for now
+
+`opencode run --auto` approves every permission that isn't explicitly denied. Loop runs agents in worktrees so an agent can only damage its own branch, but agents can still run shell commands as the user. Before running Loop unattended on shared machines, add deny rules to the role's OpenCode agent config, or run Loop inside a container. This is noted, not solved, in version 1.
+
+### Interfaces
+
+**Desktop app.** Loop is a full OpenCode client, not only a dashboard, so its desktop app is built on OpenCode's own Rune desktop (`packages/desktop`), which runs on macOS, Windows, Linux and, compiled to WebAssembly, in the browser.
+- Rune's crates are made to be embedded: `session-view` renders full OpenCode transcripts, `opencode-kit` is the client and data model, and `composer-input`, `review`, `terminal`, `opencode-code-view` and `opencode-pickers` cover the rest. Loop reuses them instead of rebuilding a session timeline, composer, permission prompts and diffs.
+- Step 1 (now): a Rune plugin (`plugins/loop/`, JavaScript, no Rust changes) adds Loop's Team view to OpenCode desktop's Home screen and sidebar. It reads projects and agents from the Loop server, and clicking an agent opens its session (`ses_loop_<id>`) in OpenCode's own conversation view, where the user reads and steers it.
+- Step 2: ship a standalone, Loop-branded build of the forked OpenCode desktop with the Team view built in (name, icon, bundle ID, update endpoints), and the Loop server bundled.
+- Step 3: move Loop's orchestration (agents, schedules, triggers, worktrees, permissions) into OpenCode core as server-side features, so the desktop app is a pure OpenCode client and the Node Loop server goes away.
+- The earlier macOS-only Swift wrapper is gone; `desktop/package-mac.sh` packages the Loop-branded Rune build as `Loop.app`.
+
+**Web UI** at `http://127.0.0.1:7420` (the same UI the desktop app shows, also reachable from a browser):
+- Fleet view: every project and its agents as cards with role, model, schedule, status, last run and next run.
+- Agent view: edit role, task, inputs, output, interval and model; run now; pause; see past runs, the last reply, the output file and the event log.
+- Project view: create a project, add one agent or many at once (for example 20 `quant-dev` agents).
+
+**CLI** (`node packages/loop/src/cli.ts`):
+- `loop serve`: start the server, scheduler and UI.
+- `loop project create <name> --repo <path> [--context a.md,b.md] [--model m]`
+- `loop agent add <project> --role <role> [--count n] [--every 30] [--model m] [--task …]`
+- `loop agent run <agent>`: run one agent now and print its reply.
+- `loop list`: projects and agents.
+
+**HTTP API** (JSON): `GET/POST /api/projects`, `GET/PATCH/DELETE /api/agents/:id`, `POST /api/projects/:id/agents`, `POST /api/agents/:id/run`, `GET /api/agents/:id/runs`, `GET /api/runs/:id/log`, `GET /api/agents/:id/output`, `GET /api/models`.
+
+### Technology choices
+
+- **Node 26 with no dependencies.** It uses Node's built-in TypeScript type stripping, `node:sqlite`, `node:http` and `child_process`. It runs without installing anything, and it doesn't need Bun.
+- **OpenCode out of process.** Loop drives the installed `opencode` binary. This keeps Loop small and works with the user's existing sign-ins today. Later, Loop can switch to running `@opencode/sdk` in-process (the "transparent harness" fork plan) behind the same runner interface.
+- **State in `~/.loop`** (`LOOP_HOME` overrides it): `loop.db`, `runs/`, `worktrees/`.
+
+### Loop desktop build plan
+
+A branding audit of `packages/desktop` (2026-12-25) found a partial switch and a list of hardcoded sites.
+
+**What a build variable already sets** (read with `option_env!` at `cargo build` time, and by the packaging scripts): window title (`OPENCODE_RUNE_WINDOW_TITLE`), bundle ID, which is also the Windows app ID and the Linux window class (`OPENCODE_RUNE_BUNDLE_ID`), URL scheme (`OPENCODE_RUNE_URL_SCHEME`), app name, executable and icon in the macOS bundle (`OPENCODE_RUNE_APP_NAME`, `OPENCODE_RUNE_EXECUTABLE`, `OPENCODE_RUNE_ICON`), and the background service file (`OPENCODE_RUNE_SERVICE_FILE`). They must be exported before `cargo build`; without them a build silently comes out as "OpenCode Dev".
+
+**What is hardcoded and must be patched:**
+
+| Site | Today | Why it matters for Loop |
+|---|---|---|
+| `apps/desktop/src/workspace/system/dirs.rs` `APP_ID`, `DEBUG_APP_ID`, logs prefix | `rune-opencode`, `opencode-rune` | Loop would share OpenCode's settings, tabs, plugins and database |
+| `crates/win-install/src/product.rs` `FAMILY`, `PUBLISHER`, `HOMEPAGE`, exe names | `anomaly.opencode-rune`, "OpenCode" | The single-instance lock would hand Loop's launch to a running OpenCode |
+| `features/updater/src/config.rs` feed URL, Apple team, team bundle ID | `opencode.ai/update`, `5NZ4Q7NXJ4` | The updater runs on every channel, even `local`; it must not offer or install OpenCode |
+| `plugins/updater/whatsnew.js` | `opencode.ai/changelog.json` | Shows OpenCode's changelog |
+| `dirs.rs` `official()`, `servers/sidecar/cli.rs` `find_official_*` | OpenCode's old Electron data and installed apps | Loop would import OpenCode's profile |
+| Wordmark: `surfaces/egg.rs`, `features/egg/src/view.rs`, `shell/view/splash.rs` | "opencode" pixel geometry | Visible OpenCode logo |
+| About page, app menu, tips, feedback and docs links, ~55 i18n strings | opencode.ai, anomalyco/opencode | Visible OpenCode identity and links |
+
+**Kept on purpose:** the bundled OpenCode CLI and background service (Loop is an OpenCode client, so it may share the user's `opencode serve --service`); OpenCode's default theme name; the browser and office engines (downloaded from opencode.ai, optional, can be built without).
+
+**Approach:** extend the existing `OPENCODE_RUNE_*` build variables, read with `option_env!` at each hardcoded site and defaulting to today's OpenCode values, rather than a new module. It matches how upstream already does white-label settings, so the patches could be proposed upstream. So far: `OPENCODE_RUNE_DATA_ID` names the data, debug and log folders (and so the single-instance lock), stops loading OpenCode's shared `rune-opencode/plugins` and stops importing OpenCode's old app data; `OPENCODE_RUNE_UPDATER=off` turns the updater off at build time. What's New skips `local` builds, which white-label builds are. That keeps the fork's patch to roughly 10–15 files touched in one way, eases upstream rebases, and could be proposed upstream as a white-label switch.
+
+**Order of work:**
+1. Brand module, then the data folder and single-instance lock, so Loop never touches OpenCode's data.
+2. Updater and What's New off for Loop builds.
+3. No import from OpenCode's old data; CLI from the bundle or PATH.
+4. Build variables for name, bundle ID, URL scheme (`loop`) and icon, with the channel left as `local` so no stable/dev special cases apply.
+5. Wordmark, About, menus, links and strings.
+6. The Loop plugin built in, and the Loop server started by the app.
+
+**Risks to watch:** a Loop build made with channel `stable` or `dev`, or with an `ai.opencode.desktop*` bundle ID, could be replaced by an OpenCode update (update signatures are off and only the Apple team is checked); another URL scheme turns off the Console sign-in return flow, which Loop must handle itself; every upstream rebase carries the patches.
+
+## 3. Later: metrics dashboard
+
+Not built yet, but the data model is ready for it. Every run already records agent, model, start and end time, status, cost and tokens, and every commit carries the agent's ID. A dashboard would add:
+- **Per project:** runs, cost and merged commits over time; open agent branches; how long work waits for review.
+- **Per agent:** success rate, cost per run, how often its branch gets merged, time from first commit to merge.
+- **Per model:** the same numbers grouped by model, to compare models on the same roles and tasks (cost against merged work, failure rate, speed).
+- **Benchmarks:** fixed tasks run on a schedule against several models, scored by tests, so model choices rest on evidence.
+
+Until then, nothing in Loop should drop this data: keep runs, logs and the attribution rules above.
+
+## 3b. Later: Loop orchestration in OpenCode core
+
+Today Loop's server sits beside OpenCode and drives it through the `opencode` CLI and API. The goal is for the team features to live in OpenCode core, so any OpenCode client (the Loop desktop, the TUI, the SDK, the fork's embedders) can run a team, and the Loop server shrinks to nothing.
+
+**What core already has, and what Loop maps onto it:**
+
+| Loop today | OpenCode core today | Fit |
+|---|---|---|
+| Interval schedule, Run now, pause | `Automation` with `every` / `cron` / `at` triggers, `run`, `pause`, `resume` (`/api/experimental/automation`), SQLite-leased scheduler, timeouts, run count, last outcome | Good: an agent's schedule is an automation |
+| One long-lived conversation per agent (`ses_loop_<id>`) | Prompt action `to: { session }` | Good |
+| `triggerAfter` (run when another agent's output changes) | `event` trigger, but only for MCP server events | Gap: needs an internal event source |
+| Per-agent worktree on `loop/<project>/<agent>` | `Worktree` API (`create`, `list`, `remove`, `refresh`) | Good: a member owns one worktree |
+| Role file, permission profile (`readonly` / `builder` / `full`) | Agents (`Agent.ID`, config agents with permissions) | Good: a member runs as an agent |
+| Model per agent, switchable | Model on the prompt target and session | Good |
+| Agent ID, commit author, `Loop-Agent:` trailer | none | Gap |
+| Shared outputs folder, publish on change | none | Gap |
+| Claims board | none | Gap: new durable state |
+| Team grouping, counts, spawn N | none | Gap |
+| Metrics | `usage` group, per-session cost and tokens | Partial |
+
+**Proposed shape: one experimental `team` group, built from those parts.**
+
+- A **Team** belongs to a Project and lists its purpose files.
+- A **Member** is the only new aggregate: `{ id (mem_…), teamID, name, role, roleFile, agent, model, sessionID, worktree, automationID, output, inputs, triggerAfter }`. Creating a member creates its worktree, its session (running as its agent) and its automation, in one call. Deleting it removes them.
+- **Claims** are a durable table keyed by (team, normalized key) with holder and expiry, written through events like the rest of core.
+- **Run prompts** are composed in core (role, purpose files, inputs, claims, teammates' recent work), replacing `runner.ts`.
+- **Output changes** publish a core event, which a new internal automation trigger (`{ type: "member-output", member }`) listens for. That closes the `triggerAfter` gap without MCP.
+- **Attribution:** the member's worktree gets its own commit identity and trailer, set when the worktree is created.
+
+**Rules from `AGENTS.md` this follows:**
+- Routes at `/api/experimental/team/...`, identifiers `experimental.team.*`, description "Experimental: may change without compatibility guarantees", SDK at `client.experimental.team.*`, regenerated with `bun run generate`.
+- A `team` flag in `packages/schema/src/config/flag.ts`, read with `Flag.enabled("team")`: on in dev builds, off in releases until shipped.
+- Schema → Core and Protocol → Server dependency direction; durable events minimal; no waiting on plugins in handlers.
+
+**Order of work, one PR each:**
+1. Flag plus `Team` and `Member` schemas and storage, with create, list and delete (no scheduling yet).
+2. Member creation wires the worktree, session, agent and automation.
+3. Core-composed run prompts and member output publishing.
+4. Claims table and API, and claims in prompts.
+5. The internal `member-output` automation trigger.
+6. Loop desktop plugin switches from the Loop server to `client.experimental.team`; the Loop server keeps working against older OpenCode versions until removed.
+
+**Open questions for the team:**
+- Should a member's automation own a fresh session per run (core's `subagent` target) or one long-lived session (Loop's model)? Loop's long-lived session is what makes steering natural; core's per-run sessions keep context small.
+- Should claims be general core state (useful for any multi-session work), or team-only?
+- Upstream or fork-only: this touches public API, so upstreaming needs OpenCode maintainers' agreement.
+
+## 4. Build order
+
+1. Store and CLI: projects, agents, role templates.
+2. Runner: worktree, prompt, `opencode run`, event parsing, run records.
+3. Scheduler: intervals, concurrency, restart safety (runs left `running` at startup are marked failed).
+4. HTTP API and web UI: fleet view, agent view, add many agents.
+5. End-to-end check on a sample project with a CEO and several quant developers.
+6. Later: merge helpers, deny-by-default role permissions, event triggers, in-process SDK.
