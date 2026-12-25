@@ -17,10 +17,9 @@ export const Loop = {
     // A git repository is best (each agent gets its own branch); a plain folder works with agents sharing it.
     if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error(`${repo} is not a folder`)
     const isGit = existsSync(path.join(repo, ".git"))
-    const missing = (input.contextFiles ?? []).filter((file) => !Runner.findsFiles(repo, file))
-    if (missing.length) throw new Error(`Nothing in the folder matches: ${missing.join(", ")}`)
     return Store.createProject({
       name,
+      github: "",
       description: input.description?.trim() ?? "",
       repo,
       baseBranch: isGit ? input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD") : "",
@@ -42,8 +41,6 @@ export const Loop = {
         throw new Error(`Branch ${patch.baseBranch} does not exist in ${project.repo}`)
       }
     }
-    const missing = (patch.contextFiles ?? []).filter((file) => !Runner.findsFiles(project.repo, file))
-    if (missing.length) throw new Error(`Nothing in the folder matches: ${missing.join(", ")}`)
     return Store.updateProject(id, { ...patch, ...(patch.description !== undefined ? { description: patch.description.trim() } : {}) })
   },
 
@@ -198,6 +195,49 @@ export const Loop = {
     return {
       items: Store.items(project.id).map((item: Item) => ({ ...item, agent: who(item.agentId), proposedBy: who(item.createdBy) })),
       events: Store.itemEvents(project.id, 40).map((event) => ({ ...event, agent: who(event.agentId) })),
+    }
+  },
+
+  // How a team is doing, for its card: one health word, the counts behind it, and its latest news.
+  //   paused: no agents, or all paused · blocked: a blocked ticket or a failed run in the last day ·
+  //   attention: open tickets but nothing moved in a day · working: an agent runs or a ticket is in progress ·
+  //   idle: nothing to do · on track: otherwise.
+  teamHealth(projectId: string, teamId: string) {
+    const day = 24 * 60 * 60_000
+    const now = Date.now()
+    const agents = Store.agents(projectId).filter((a) => a.teamId === teamId)
+    const ids = new Set(agents.map((a) => a.id))
+    const tickets = Store.items(projectId).filter((i) => i.teamId === teamId || (i.teamId === "" && ids.has(i.agentId)))
+    const count = (status: string) => tickets.filter((i) => i.status === status).length
+    const last = agents.map((a) => Store.lastRun(a.id)).filter((r) => r !== undefined)
+    const failed = last.filter((r) => r.status === "failed" && r.startedAt > now - day).length
+    const runningNow = agents.filter((a) => running.has(a.id)).length
+    const paused = agents.filter((a) => !a.enabled).length
+    const ticketIds = new Set(tickets.map((i) => i.id))
+    const events = Store.itemEvents(projectId, 200).filter((e) => ticketIds.has(e.itemId))
+    const names = new Map(Store.agents(projectId).map((a) => [a.id, a.name]))
+    const latest = events[0]
+    const moved = Math.max(latest?.at ?? 0, ...last.map((r) => r.finishedAt ?? r.startedAt))
+    const open = count("todo") + count("doing")
+    const health =
+      !agents.length || paused === agents.length ? "paused"
+      : count("blocked") || failed ? "blocked"
+      : open && moved < now - day ? "attention"
+      : runningNow || count("doing") ? "working"
+      : !open ? "idle"
+      : "on track"
+    const verb = (status: string, note: string) => (note === "added" ? "added" : status === "done" ? "finished" : status === "blocked" ? "is blocked on" : status === "doing" ? "started" : "moved back")
+    return {
+      health,
+      agents: agents.length,
+      running: runningNow,
+      paused,
+      failed,
+      tickets: { todo: count("todo"), doing: count("doing"), blocked: count("blocked"), done: count("done") },
+      doneThisWeek: tickets.filter((i) => i.finishedAt && i.finishedAt > now - 7 * day).length,
+      blockedOn: tickets.filter((i) => i.status === "blocked").map((i) => ({ title: i.title, why: i.result })).slice(0, 3),
+      latest: latest ? { at: latest.at, text: `${latest.agentId === "user" ? "You" : (names.get(latest.agentId) ?? "An agent")} ${verb(latest.status, latest.note)} ${latest.title}` } : null,
+      lastMovedAt: moved || null,
     }
   },
 
