@@ -66,10 +66,14 @@ A project has one list of tickets and one or more teams. Merging project and tea
 
 Any agent may propose tickets with lines like `New ticket: <title> :: <detail>` in its reply (at most five per run, duplicates of open tickets ignored). Proposals join the agent's team's ticket list. So a lead plans, developers deliver, reviewers check and propose fixes, and the user steers by adding, reordering, reopening or unblocking tickets.
 
-**The app's four sections.** Home and the sidebar have the same four sections:
+**One kind of project.** OpenCode has projects too: every folder opened in it. A Loop project is an OpenCode project that is a git repository. Git projects added in OpenCode (for example with "Add project") become Loop projects within half a minute; those that existed before Loop first looked are offered on the Projects page with **Add to Loop**, so old folders don't flood the list. Folders without git can't be Loop projects, because agents work on their own branches.
+
+**Home is Loop's.** Loop builds set `OPENCODE_RUNE_HOME=plugin`: Home shows only the plugin's four sections (no OpenCode search box or session list), and pressing Home while on Home stays there instead of switching to the previous tab or a new session.
+
+**The app's four sections.** Home has the four sections; the sidebar lists them too, with every project under Projects and every team (`project / team`) under Teams. Agents appear as cards on their team's page.
 - **Dashboard:** progress over the last 7 days for all projects, one project or one team (picked at the top), with blockers, team progress, activity, and runs, models and cost.
 - **Projects:** the list (name, description, progress), **New project** (name, what it is, repository folder with a folder picker, purpose and design files, base branch, default model), and each project's page: **Edit** (description, files, base branch, model; the name and repository stay, because worktrees and branches are named after them), **Delete** (refused while an agent runs; the repository and branches stay), **Add tickets**, **New team**, its teams and its tickets.
-- **Teams:** the list (name, project, mission, agents, progress), **New team** (project, name, mission, agents as "role count every", model, tickets to start with), and each team's page: **Edit** (name, mission), **Delete**, **Pause or resume**, **Add tickets**, **Add agents**, its agents (run, settings including moving to another team, delete) and its tickets.
+- **Teams:** the list (shown as `project / team`, with mission, agents and progress), **New team** (project, name, mission, agents as "role count every", model, tickets to start with), and each team's page: **Edit** (name, mission), **Delete**, **Pause or resume**, **Add tickets**, **Add agents**, its agents (run, settings including moving to another team, delete) and its tickets.
 - **Sessions:** every agent's OpenCode session, newest activity first, filtered by project or team; click one to read and steer.
 
 Work tickets are called **tickets** in the interface, the CLI and the agents' instructions, because that's how teams already track work in GitHub. An agent's own `task` field is labeled **standing instructions**, so the two don't collide. In the code and API they are still `item`.
