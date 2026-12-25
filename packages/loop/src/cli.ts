@@ -23,9 +23,9 @@ const usage = `loop — run many role-based OpenCode agents on schedules
   loop agent set <agent> [--every m] [--model m] [--task "..."] [--enable|--disable] [--sync|--no-sync] [--permissions p] [--after a,b]
   loop agent run <agent>
   loop team create <project> <name> [--mission "..."] [--member role:count[:every]]... [--items file.txt]
-      Launches a team: its agents and the work it starts with (one item per line, "title :: detail")
-  loop item add <project> "title :: detail" [--team <name>]
-  loop board <project>
+      Creates a team: its agents and the tickets it starts with (one per line, "title :: detail")
+  loop ticket add <project> "title :: detail"... [--team <name>]
+  loop tickets <project>
   loop list
   loop models
 
@@ -163,17 +163,18 @@ async function main() {
       }),
       items: values.items ? readFileSync(values.items, "utf8").split("\n") : [],
     })
-    return console.log(`Launched team ${result.team.name}: ${result.agents.length} agents (${result.agents.map((a) => a.name).join(", ") || "none"}), ${result.items.length} items`)
+    return console.log(`Created team ${result.team.name}: ${result.agents.length} agents (${result.agents.map((a) => a.name).join(", ") || "none"}), ${result.items.length} tickets`)
   }
 
-  if (command === "item add") {
+  // "item add" and "board" are the earlier names of these commands.
+  if (command === "ticket add" || command === "item add") {
     const project = Store.project(positionals[2] ?? "")
     if (!project) throw new Error(`Project ${positionals[2] ?? ""} not found`)
     const items = Loop.addItems(project.id, { teamId: values.team ? requireTeam(project.id, values.team).id : undefined, items: positionals.slice(3) })
     return items.forEach((item) => console.log(`Added "${item.title}"`))
   }
 
-  if (command === "board" || positionals[0] === "board") {
+  if (positionals[0] === "tickets" || positionals[0] === "board") {
     const project = Store.project(positionals[1] ?? "")
     if (!project) throw new Error(`Project ${positionals[1] ?? ""} not found`)
     const teams = new Map(Store.teams(project.id).map((team) => [team.id, team.name]))
@@ -189,7 +190,7 @@ async function main() {
   if (command === "list" || positionals[0] === "list") {
     return Store.projects().forEach((project) => {
       const progress = Store.progress(project.id, undefined, 7)
-      console.log(`${project.name}  ${project.repo}  (base ${project.baseBranch})  ${progress.counts.done}/${progress.total} items done`)
+      console.log(`${project.name}  ${project.repo}  (base ${project.baseBranch})  ${progress.counts.done}/${progress.total} tickets done`)
       for (const team of Store.teams(project.id)) {
         console.log(`  team ${team.name}${team.mission ? `: ${team.mission}` : ""}`)
         Store.agents(project.id).filter((agent) => agent.teamId === team.id).map(Loop.view).forEach((agent) => {

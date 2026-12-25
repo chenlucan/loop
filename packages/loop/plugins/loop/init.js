@@ -1,5 +1,5 @@
 // Loop for OpenCode desktop (Rune): Dashboard, Projects, Teams and Sessions on Home, and a Loop section in the sidebar.
-// Loop's server (packages/loop) owns projects, teams, agents, tasks and schedules; this plugin draws them. Every Loop
+// Loop's server (packages/loop) owns projects, teams, agents, tickets and schedules; this plugin draws them. Every Loop
 // agent is an ordinary OpenCode session (`ses_loop_<id>`), so opening one shows OpenCode's own conversation view, with
 // the full timeline and composer for steering.
 const plugin = require("@opencode/plugin");
@@ -26,7 +26,7 @@ const NAME = Object.freeze({ size: 13, weight: "semibold", color: "text-strong" 
 const TITLE = Object.freeze({ size: 18, weight: "semibold", color: "text-strong" });
 const CARD = Object.freeze({ w: 236, pad: 10, gap: 4, radius: 8, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer" });
 const ROW = Object.freeze({ w: "full", pad: 12, gap: 6, radius: 8, fill: "surface-1", border: "border-weak", hover: "surface-hover", cursor: "pointer" });
-// Four task columns that fit Home's content width (about 740 points) with their gaps.
+// Four ticket columns that fit Home's content width (about 740 points) with their gaps.
 const TASK_COL = 176;
 const STATUS_LABEL = Object.freeze({ todo: "To do", doing: "In progress", blocked: "Blocked", done: "Done" });
 const STATUS_FILL = Object.freeze({ todo: "text-weaker", doing: "status-warning", blocked: "status-danger", done: "status-success" });
@@ -132,7 +132,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Commands.Run("home");
     }
 
-    // ---- Data that only some views need: progress, a project's tasks and activity, and run costs. ----
+    // ---- Data that only some views need: progress, a project's tickets and activity, and run costs. ----
     let detail = null;
     let metrics = null;
     let metricsDays = 7;
@@ -364,7 +364,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }),
     });
 
-    // New team: the team, its agents ("role count every", one per line) and the tasks it starts with.
+    // New team: the team, its agents ("role count every", one per line) and the tickets it starts with.
     const teamName = ctx.CreateEditor("");
     const teamMission = ctx.CreateEditor("");
     const teamMembers = ctx.CreateEditor("");
@@ -401,7 +401,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (newTeam.tag === "closed") return null;
             const busy = newTeam.tag === "submitting";
             return ui.col({ key: "loop-nt", w: "full", fill: "bg-base" }, [
-                ui.dialogHeader({ key: "loop-nt-header", title: "New team", description: "A team is a group of agents with a shared mission. Leads and reviewers plan the project's tasks; the others take them one at a time, each in its own worktree and session." }),
+                ui.dialogHeader({ key: "loop-nt-header", title: "New team", description: "A team is a group of agents with a shared mission. Leads and reviewers plan the project's tickets; the others take them one at a time, each in its own worktree and session." }),
                 body("loop-nt-body", [
                     selectField("Project", "loop-nt-project", newTeam.projectId, projects().map((p) => ({ value: p.id, label: p.name })), view.Handler((event) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, projectId: event.value ?? newTeam.projectId };
@@ -414,7 +414,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, model: event.value ?? "" };
                         changed.Fire();
                     })),
-                    field("Tasks to start with, one per line (\"title :: detail\")", "loop-nt-tasks", teamTasks, { multiline: true }),
+                    field("Tickets to start with, one per line (\"title :: detail\")", "loop-nt-tickets", teamTasks, { multiline: true }),
                     errorText(newTeam.error),
                 ]),
                 footer(view, "loop-nt", busy, "Create team", "Creating…", () =>
@@ -458,7 +458,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }),
     });
 
-    // Add tasks: one per line ("title :: detail"), for one team or any team in the project.
+    // Add tickets: one per line ("title :: detail"), for one team or any team in the project.
     const tasksText = ctx.CreateEditor("");
     let addTasks = { tag: "closed" };
 
@@ -466,23 +466,23 @@ module.exports = plugin.defineWindow((ctx) => {
         tasksText.SetText("");
         addTasks = { tag: "editing", projectId, teamId: teamId || "", error: "" };
         changed.Fire();
-        Dialog.Open("add-tasks");
+        Dialog.Open("add-tickets");
     }
 
     ctx.AddDialog({
-        id: "add-tasks",
-        title: "Add tasks",
+        id: "add-tickets",
+        title: "Add tickets",
         size: "normal",
         onDismiss: () => (addTasks = { tag: "closed" }),
-        render: (view) => view.Memo("add-tasks", changed.Version(), () => {
+        render: (view) => view.Memo("add-tickets", changed.Version(), () => {
             if (addTasks.tag === "closed") return null;
             const busy = addTasks.tag === "submitting";
             const project = findProject(addTasks.projectId);
             if (!project) return null;
             return ui.col({ key: "loop-at", w: "full", fill: "bg-base" }, [
-                ui.dialogHeader({ key: "loop-at-header", title: `Add tasks to ${project.name}`, description: "One task per line, details after \" :: \". Agents take tasks in order and report each one done, in progress or blocked." }),
+                ui.dialogHeader({ key: "loop-at-header", title: `Add tickets to ${project.name}`, description: "One ticket per line, details after \" :: \". Agents take tickets in order and report each one done, in progress or blocked." }),
                 body("loop-at-body", [
-                    field("Tasks", "loop-at-tasks", tasksText, { multiline: true, placeholder: "Signal library :: one module per signal" }),
+                    field("Tickets", "loop-at-tickets", tasksText, { multiline: true, placeholder: "Signal library :: one module per signal" }),
                     selectField("For", "loop-at-team", addTasks.teamId, [{ value: "", label: "Any team in the project" }, ...project.teams.map((t) => ({ value: t.id, label: `Team ${t.name}` }))], view.Handler((event) => {
                         if (addTasks.tag === "editing") addTasks = { ...addTasks, teamId: event.value ?? "" };
                         changed.Fire();
@@ -538,7 +538,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (addAgents.tag === "editing") addAgents = { ...addAgents, permissions: event.value ?? "" };
                         changed.Fire();
                     })),
-                    field("Standing instructions (empty: follow the role file and the project's tasks)", "loop-add-instructions", instructions, { multiline: true }),
+                    field("Standing instructions (empty: follow the role file and the project's tickets)", "loop-add-instructions", instructions, { multiline: true }),
                     errorText(addAgents.error),
                 ]),
                 footer(view, "loop-add", busy, "Add", "Adding…", () =>
@@ -590,7 +590,7 @@ module.exports = plugin.defineWindow((ctx) => {
             return ui.col({ key: "loop-settings", w: "full", fill: "bg-base" }, [
                 ui.dialogHeader({ key: "loop-settings-header", title: `${agent.name} ${agent.shortID}`, description: `Role ${agent.role}. Changes apply from its next run; permissions apply at once.` }),
                 body("loop-settings-body", [
-                    field("Standing instructions (empty: follow the role file and the project's tasks)", "loop-settings-task", editTask, { multiline: true }),
+                    field("Standing instructions (empty: follow the role file and the project's tickets)", "loop-settings-task", editTask, { multiline: true }),
                     field("Inputs to read (comma separated)", "loop-settings-inputs", editInputs),
                     ui.row({ gap: 10 }, [
                         ui.col({ w: 260, gap: 4 }, [ui.text("Output file", LABEL), ui.field({ key: "loop-settings-output", w: "full", editor: editOutput })]),
@@ -716,7 +716,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const totalOf = (c) => c.todo + c.doing + c.blocked + c.done;
 
-    // A bar split by task status, `width` points wide.
+    // A bar split by ticket status, `width` points wide.
     function progressBar(counts, width) {
         const total = totalOf(counts);
         if (!total) return ui.box({ w: width, h: 8, radius: 4, fill: "surface-2" });
@@ -724,7 +724,7 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.row({ w: width, h: 8, radius: 4, fill: "surface-2" }, parts.map((s) => ui.box({ key: s, w: Math.max(2, Math.round((width * counts[s]) / total)), h: 8, fill: STATUS_FILL[s] })));
     }
 
-    const countsLine = (c) => `${c.done} of ${plural(totalOf(c), "task")} done · ${c.doing} in progress · ${c.blocked} blocked · ${c.todo} to do`;
+    const countsLine = (c) => `${c.done} of ${plural(totalOf(c), "ticket")} done · ${c.doing} in progress · ${c.blocked} blocked · ${c.todo} to do`;
 
     function tile(label, value, note) {
         return ui.col({ w: 150, pad: 10, gap: 2, radius: 8, fill: "surface-1", border: "border-weak" }, [
@@ -775,17 +775,17 @@ module.exports = plugin.defineWindow((ctx) => {
         const c = ids.team ? (p.teams[0] ? p.teams[0].progress.counts : p.progress.counts) : p.progress.counts;
         const finished = (ids.team && p.teams[0] ? p.teams[0].progress : p.progress).finished.reduce((n, x) => n + x.done, 0);
         const cost = ids.team && p.teams[0] ? p.teams[0].cost : p.cost;
-        const tasks = d.board ? d.board.items.filter((i) => !ids.team || i.teamId === ids.team) : [];
-        const blocked = tasks.filter((i) => i.status === "blocked");
-        const events = d.board ? d.board.events.filter((e) => !ids.team || tasks.some((i) => i.id === e.itemId)) : [];
+        const tickets = d.board ? d.board.items.filter((i) => !ids.team || i.teamId === ids.team) : [];
+        const blocked = tickets.filter((i) => i.status === "blocked");
+        const events = d.board ? d.board.events.filter((e) => !ids.team || tickets.some((i) => i.id === e.itemId)) : [];
         return ui.col({ gap: 14 }, [
             ui.row({ gap: 8, wrap: true }, [
-                tile("Done", `${c.done} / ${totalOf(c)}`, totalOf(c) ? `${Math.round((100 * c.done) / totalOf(c))}% of the tasks` : "no tasks yet"),
+                tile("Done", `${c.done} / ${totalOf(c)}`, totalOf(c) ? `${Math.round((100 * c.done) / totalOf(c))}% of the tickets` : "no tickets yet"),
                 tile("In progress", String(c.doing)),
                 tile("Blocked", String(c.blocked), c.blocked ? "needs you" : undefined),
                 tile("To do", String(c.todo)),
                 tile("Finished this week", String(finished)),
-                tile("Cost this week", money(cost), finished ? `${money(cost / finished)} per task` : undefined),
+                tile("Cost this week", money(cost), finished ? `${money(cost / finished)} per ticket` : undefined),
             ]),
             blocked.length ? ui.col({ gap: 4 }, [ui.text("BLOCKED", { size: 11, color: "status-danger" }), ...blocked.map((item) => ui.row({ key: `bl-${item.id}`, gap: 8, align: "center" }, [
                 ui.text(`${item.title}${item.result ? `: ${item.result}` : ""}`, { size: 12, color: "text-base", wrap: true, w: 540 }),
@@ -849,7 +849,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- Projects ----
     function projectsList(view) {
         return ui.col({ gap: 10 }, [
-            pageTitle(view, null, "Projects", "A project is what your agents build: a git repository, the files that describe its purpose and design, and its tasks.", [button(view, "loop-new-project", "New project", openNewProject, "primary")]),
+            pageTitle(view, null, "Projects", "A project is what your agents build: a git repository, the files that describe its purpose and design, and its tickets.", [button(view, "loop-new-project", "New project", openNewProject, "primary")]),
             ...(projects().length ? projects().map((p) => ui.col({ ...ROW, key: `pr-${p.id}`, onPress: view.Handler(() => go("projects", p.id)) }, [
                 ui.row({ gap: 8, align: "center" }, [ui.text(p.name, NAME), ui.text(p.repo, { size: 11, color: "text-weaker", noWrap: true, truncate: true, w: 380 }), ui.spacer(), ui.text(`${plural(p.teams.length, "team")} · ${plural(p.agents.length, "agent")}`, LABEL)]),
                 ui.text(p.description || "No description yet: edit the project to say what it is.", { size: 12, color: p.description ? "text-base" : "text-weaker", wrap: true, maxLines: 2, truncate: true, w: 700 }),
@@ -864,8 +864,8 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.col({ gap: 14 }, [
             pageTitle(view, { label: "Projects", go: () => go("projects") }, project.name, project.description || "No description yet.", [
                 button(view, `${project.id}-edit`, "Edit", () => openEditProject(project), "ghost"),
-                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tasks from Loop. The repository, and the agents' branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
-                button(view, `${project.id}-add-tasks`, "Add tasks", () => openAddTasks(project.id), "outline"),
+                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tickets from Loop. The repository, and the agents' branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
+                button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "outline"),
                 button(view, `${project.id}-new-team`, "New team", () => openNewTeam(project.id), "primary"),
             ]),
             ui.text(`Repository ${project.repo} · base branch ${project.baseBranch} · default model ${project.defaultModel || "OpenCode's default"} · purpose and design files: ${files}`, { size: 11, color: "text-weaker", wrap: true, w: 720 }),
@@ -881,14 +881,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 }) : [ui.text("No teams yet.", LABEL)]),
             ]),
             ui.col({ gap: 6 }, [
-                ui.row({ gap: 8, align: "center" }, [ui.text("TASKS", SMALL), ui.text(countsLine(project.board), LABEL)]),
-                d && d.board ? taskColumns(view, project, d.board.items) : ui.text("Loading tasks…", LABEL),
+                ui.row({ gap: 8, align: "center" }, [ui.text("TICKETS", SMALL), ui.text(countsLine(project.board), LABEL)]),
+                d && d.board ? taskColumns(view, project, d.board.items) : ui.text("Loading tickets…", LABEL),
             ]),
         ]);
     }
 
     function taskColumns(view, project, items) {
-        if (!items.length) return empty("No tasks yet. Add the work you want done, one task per line; agents take them in order.", button(view, `${project.id}-add-tasks-empty`, "Add tasks", () => openAddTasks(project.id)));
+        if (!items.length) return empty("No tickets yet. Add the work you want done, one ticket per line; agents take them in order.", button(view, `${project.id}-add-tickets-empty`, "Add tickets", () => openAddTasks(project.id)));
         const teams = new Map(project.teams.map((t) => [t.id, t.name]));
         const column = (status) => {
             const list = items.filter((i) => i.status === status);
@@ -922,7 +922,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const teams = allTeams();
         const many = projects().length > 1;
         return ui.col({ gap: 10 }, [
-            pageTitle(view, null, "Teams", "A team is a group of agents with a shared mission, working on one project's tasks. Leads and reviewers plan; the others take tasks one at a time.", [button(view, "loop-new-team", "New team", () => openNewTeam(projects()[0] && projects()[0].id), "primary")]),
+            pageTitle(view, null, "Teams", "A team is a group of agents with a shared mission, working on one project's tickets. Leads and reviewers plan; the others take tickets one at a time.", [button(view, "loop-new-team", "New team", () => openNewTeam(projects()[0] && projects()[0].id), "primary")]),
             ...(teams.length ? teams.map((team) => {
                 const agents = team.project.agents.filter((a) => a.teamId === team.id);
                 const paused = agents.length > 0 && agents.every((a) => !a.enabled);
@@ -941,19 +941,19 @@ module.exports = plugin.defineWindow((ctx) => {
         const agents = project.agents.filter((a) => a.teamId === team.id);
         const paused = agents.length > 0 && agents.every((a) => !a.enabled);
         const d = detailFor();
-        const tasks = d && d.board ? d.board.items.filter((i) => i.teamId === team.id) : null;
+        const tickets = d && d.board ? d.board.items.filter((i) => i.teamId === team.id) : null;
         return ui.col({ gap: 14 }, [
             pageTitle(view, { label: "Teams", go: () => go("teams") }, `${team.name}`, team.mission || "No mission yet: edit the team to give its agents one.", [
                 button(view, `${team.id}-edit`, "Edit", () => openEditTeam(team), "ghost"),
-                project.teams.length > 1 ? button(view, `${team.id}-delete`, "Delete", () => askConfirm(`Delete team ${team.name}?`, `This deletes its ${plural(agents.length, "agent")}. Its unfinished tasks go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams")), "ghost") : null,
+                project.teams.length > 1 ? button(view, `${team.id}-delete`, "Delete", () => askConfirm(`Delete team ${team.name}?`, `This deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams")), "ghost") : null,
                 agents.length ? button(view, `${team.id}-pause`, paused ? "Resume team" : "Pause team", () => post(`/api/teams/${team.id}/${paused ? "resume" : "pause"}`), "ghost") : null,
-                button(view, `${team.id}-add-tasks`, "Add tasks", () => openAddTasks(project.id, team.id), "outline"),
+                button(view, `${team.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id, team.id), "outline"),
                 button(view, `${team.id}-add-agents`, "Add agents", () => openAddAgents(team), "primary"),
             ]),
             ui.row({ gap: 8, align: "center" }, [ui.text(`In project ${project.name}`, LABEL), button(view, `${team.id}-project`, "Open project", () => go("projects", project.id), "ghost")]),
             ui.row({ gap: 10, align: "center" }, [progressBar(team.board, 260), ui.text(countsLine(team.board), LABEL)]),
             ui.col({ gap: 6 }, [ui.text("AGENTS", SMALL), agents.length ? ui.row({ gap: 8, wrap: true }, agents.map((agent) => agentCard(view, agent))) : empty("No agents yet.", button(view, `${team.id}-add-agents-empty`, "Add agents", () => openAddAgents(team)))]),
-            ui.col({ gap: 6 }, [ui.text("TEAM TASKS", SMALL), tasks ? (tasks.length ? taskColumns(view, project, tasks) : empty("No tasks for this team yet. Its agents also take tasks meant for any team.", button(view, `${team.id}-add-tasks-empty`, "Add tasks", () => openAddTasks(project.id, team.id)))) : ui.text("Loading tasks…", LABEL)]),
+            ui.col({ gap: 6 }, [ui.text("TEAM TICKETS", SMALL), tickets ? (tickets.length ? taskColumns(view, project, tickets) : empty("No tickets for this team yet. Its agents also take tickets meant for any team.", button(view, `${team.id}-add-tickets-empty`, "Add tickets", () => openAddTasks(project.id, team.id)))) : ui.text("Loading tickets…", LABEL)]),
         ]);
     }
 
@@ -967,14 +967,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.spacer(),
                 ui.text(schedule(agent), LABEL),
             ]),
-            ui.text(`${agent.role} · ${agent.itemMode === "plan" ? "plans tasks" : "takes tasks"} · ${agent.model || "project default model"}`, LABEL, { w: "full", noWrap: true, truncate: true }),
+            ui.text(`${agent.role} · ${agent.itemMode === "plan" ? "plans tickets" : "takes tickets"} · ${agent.model || "project default model"}`, LABEL, { w: "full", noWrap: true, truncate: true }),
             ui.text(agent.workingOn ? `▸ ${agent.workingOn}` : status, { w: "full", size: 12, color: agent.workingOn ? "text-base" : "text-weak", wrap: true, maxLines: 2, truncate: true }),
             ui.row({ gap: 6, pt: 4 }, [
                 agent.running
                     ? button(view, `${agent.id}:stop`, "Stop", () => post(`/api/agents/${agent.id}/stop`), "danger")
                     : button(view, `${agent.id}:run`, "Run now", () => post(`/api/agents/${agent.id}/run`)),
                 button(view, `${agent.id}:settings`, "Settings", () => openAgentSettings(agent), "ghost"),
-                button(view, `${agent.id}:delete`, "Delete", () => askConfirm(`Delete ${agent.name}?`, "Its task goes back to the to-do list. Its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`)), "ghost"),
+                button(view, `${agent.id}:delete`, "Delete", () => askConfirm(`Delete ${agent.name}?`, "Its ticket goes back to the to-do list. Its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`)), "ghost"),
             ]),
         ]);
     }
