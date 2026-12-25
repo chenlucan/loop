@@ -17,6 +17,8 @@ export type Project = {
   github: string
   // Agents' finished tickets become pull requests (needs `github`): one branch per ticket, done when merged.
   pullRequests: boolean
+  // Who merges approved pull requests: a person (Loop never merges), or Loop once a reviewer approved and CI passed.
+  mergePolicy: "person" | "agents"
   repo: string
   baseBranch: string
   contextFiles: string[]
@@ -83,6 +85,9 @@ export type Item = {
   // The pull request that delivers it (0 until one is opened).
   pr: number
   prUrl: string
+  // The latest review of its pull request ("" none, "approved", "changes") and the commit it reviewed.
+  review: "" | "approved" | "changes"
+  reviewedHead: string
 }
 
 export type ItemEvent = { itemId: string; at: number; agentId: string; status: ItemStatus; note: string }
@@ -164,6 +169,9 @@ if (!columns("item").includes("url")) db.exec("ALTER TABLE item ADD COLUMN url T
 if (!columns("project").includes("description")) db.exec("ALTER TABLE project ADD COLUMN description TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("team_id")) db.exec("ALTER TABLE agent ADD COLUMN team_id TEXT NOT NULL DEFAULT ''")
 if (!columns("project").includes("pull_requests")) db.exec("ALTER TABLE project ADD COLUMN pull_requests INTEGER NOT NULL DEFAULT 0")
+if (!columns("project").includes("merge_policy")) db.exec("ALTER TABLE project ADD COLUMN merge_policy TEXT NOT NULL DEFAULT 'person'")
+if (!columns("item").includes("review")) db.exec("ALTER TABLE item ADD COLUMN review TEXT NOT NULL DEFAULT ''")
+if (!columns("item").includes("reviewed_head")) db.exec("ALTER TABLE item ADD COLUMN reviewed_head TEXT NOT NULL DEFAULT ''")
 if (!columns("item").includes("pr")) db.exec("ALTER TABLE item ADD COLUMN pr INTEGER NOT NULL DEFAULT 0")
 if (!columns("item").includes("pr_url")) db.exec("ALTER TABLE item ADD COLUMN pr_url TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("item_mode")) db.exec("ALTER TABLE agent ADD COLUMN item_mode TEXT NOT NULL DEFAULT ''")
@@ -176,6 +184,7 @@ const toProject = (r: Row): Project => ({
   description: String(r.description ?? ""),
   github: String(r.github ?? ""),
   pullRequests: r.pull_requests === 1,
+  mergePolicy: r.merge_policy === "agents" ? "agents" : "person",
   repo: String(r.repo),
   baseBranch: String(r.base_branch),
   contextFiles: JSON.parse(String(r.context_files)),
@@ -227,6 +236,8 @@ const toItem = (r: Row): Item => ({
   url: String(r.url ?? ""),
   pr: Number(r.pr ?? 0),
   prUrl: String(r.pr_url ?? ""),
+  review: r.review === "approved" || r.review === "changes" ? r.review : "",
+  reviewedHead: String(r.reviewed_head ?? ""),
 })
 
 const toRun = (r: Row): Run => ({
@@ -349,12 +360,13 @@ export const Store = {
     if (!current) return undefined
     const next = { ...current, ...patch }
     db.prepare(
-      "UPDATE project SET name = ?, description = ?, github = ?, pull_requests = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
+      "UPDATE project SET name = ?, description = ?, github = ?, pull_requests = ?, merge_policy = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
     ).run(
       next.name,
       next.description,
       next.github,
       next.pullRequests ? 1 : 0,
+      next.mergePolicy,
       next.repo,
       next.baseBranch,
       JSON.stringify(next.contextFiles),
@@ -517,7 +529,7 @@ export const Store = {
       id: newId(), projectId: input.projectId, teamId: input.teamId ?? "", title: input.title, detail: input.detail ?? "",
       status: input.status ?? "todo", agentId: "", createdBy: input.createdBy ?? "user", result: "",
       priority: input.priority ?? (last === null || last === undefined ? 0 : Number(last) + 1),
-      createdAt: now, updatedAt: now, finishedAt: input.status === "done" ? now : null, issue: input.issue ?? 0, url: input.url ?? "", pr: 0, prUrl: "",
+      createdAt: now, updatedAt: now, finishedAt: input.status === "done" ? now : null, issue: input.issue ?? 0, url: input.url ?? "", pr: 0, prUrl: "", review: "", reviewedHead: "",
     }
     db.prepare(
       "INSERT INTO item (id, project_id, team_id, title, detail, status, agent_id, created_by, result, priority, created_at, updated_at, finished_at, issue, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -528,7 +540,7 @@ export const Store = {
   },
 
   // Changes an item and records what happened in its history. Moving to "todo" unassigns it.
-  updateItem: (id: string, patch: Partial<Pick<Item, "title" | "detail" | "teamId" | "status" | "agentId" | "result" | "priority" | "issue" | "url" | "pr" | "prUrl">>, by = "user", source: "loop" | "github" = "loop") => {
+  updateItem: (id: string, patch: Partial<Pick<Item, "title" | "detail" | "teamId" | "status" | "agentId" | "result" | "priority" | "issue" | "url" | "pr" | "prUrl" | "review" | "reviewedHead">>, by = "user", source: "loop" | "github" = "loop") => {
     const current = Store.item(id)
     if (!current) return undefined
     // Fields a caller passes as undefined keep their current value.
@@ -536,8 +548,8 @@ export const Store = {
     const next = { ...current, ...given, updatedAt: Date.now() }
     if (next.status === "todo") next.agentId = ""
     next.finishedAt = next.status === "done" ? (current.finishedAt ?? next.updatedAt) : null
-    db.prepare("UPDATE item SET title = ?, detail = ?, team_id = ?, status = ?, agent_id = ?, result = ?, priority = ?, updated_at = ?, finished_at = ?, issue = ?, url = ?, pr = ?, pr_url = ? WHERE id = ?")
-      .run(next.title, next.detail, next.teamId, next.status, next.agentId, next.result, next.priority, next.updatedAt, next.finishedAt, next.issue, next.url, next.pr, next.prUrl, id)
+    db.prepare("UPDATE item SET title = ?, detail = ?, team_id = ?, status = ?, agent_id = ?, result = ?, priority = ?, updated_at = ?, finished_at = ?, issue = ?, url = ?, pr = ?, pr_url = ?, review = ?, reviewed_head = ? WHERE id = ?")
+      .run(next.title, next.detail, next.teamId, next.status, next.agentId, next.result, next.priority, next.updatedAt, next.finishedAt, next.issue, next.url, next.pr, next.prUrl, next.review, next.reviewedHead, id)
     if (given.status !== undefined && (given.status !== current.status || given.result))
       db.prepare("INSERT INTO item_event (item_id, project_id, at, agent_id, status, note) VALUES (?, ?, ?, ?, ?, ?)").run(id, next.projectId, next.updatedAt, by, next.status, patch.result ?? "")
     for (const listener of itemListeners) listener({ kind: "updated", item: next, before: current, by, source })
