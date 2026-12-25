@@ -29,6 +29,7 @@ target="$desktop/target-loop-app"
   OPENCODE_RUNE_TIPS=off \
   OPENCODE_RUNE_START=home \
   OPENCODE_RUNE_TAB_LAYOUT=vertical \
+  OPENCODE_RUNE_HOME=plugin \
   OPENCODE_RUNE_WORDMARK=loop \
   OPENCODE_RUNE_SITE_URL="${LOOP_SITE_URL:-https://github.com/chenlucan/loop}" \
   OPENCODE_RUNE_DOCS_URL="${LOOP_DOCS_URL:-https://github.com/chenlucan/loop#readme}" \
