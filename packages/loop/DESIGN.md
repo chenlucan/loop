@@ -82,6 +82,26 @@ Any agent may propose tickets with lines like `New ticket: <title> :: <detail>` 
 | pnl-reporter | builder | plans (files anomalies) | daily |
 | devops | builder | takes | 60 min |
 
+**Managing by team health.** The Dashboard is a grid of team cards, one per team, colored by health, so a glance says where to look:
+
+| Health | When | Color |
+|---|---|---|
+| Blocked | a blocked ticket, or a failed run in the last day | red |
+| Needs attention | open tickets, but nothing moved in a day | amber |
+| Working | an agent is running or a ticket is in progress | green |
+| On track | tickets moving, nothing running right now | green |
+| Idle | no open tickets | grey |
+| Paused | no agents, or all paused | grey |
+
+Each card shows the team's roles (with icons), a progress bar, what's in progress and to do, tickets done this week, and either its blocker or its latest news. Blockers from every team gather under "Needs you" below the cards. Pages keep one primary button; the rest is in a "⋯" menu. Agent cards show role, state and current work, open the agent's session when clicked, and keep their actions in "⋯". Tickets are a list: open ones first (in progress, blocked, to do), then the latest done.
+
+**Tickets as GitHub issues.** A project whose folder has a GitHub remote can switch its tickets to GitHub issues (the project page offers it; switching is explicit, because it posts as the account `gh` is signed in with):
+- Issues labeled `loop` are the project's tickets. Open is to do, `loop:doing` in progress, `loop:blocked` blocked, closed done; `team:<name>` is the team.
+- Loop reads them every minute: new issues become tickets, and edits or closes made on GitHub win.
+- Changes made in Loop go to GitHub at once, in order per project: new tickets and agents' proposals become issues ("Filed by quant-dev-1 #f0e5b0 in Loop"), taking a ticket adds `loop:doing` and a comment naming the agent, a blocked or done report becomes a comment (and closes the issue when done), and deleting a ticket closes its issue as "not planned".
+- Agents never call GitHub; they keep writing `Ticket: …` lines, and Loop does the rest.
+- Switching off keeps the issues and stops syncing.
+
 **Open question: how agents talk to each other.** Hard, so not built yet. What exists today: every agent's latest output is readable by all (the shared outputs folder), tickets carry work and notes between agents, and `triggerAfter` runs an agent when another's output changes. Options to discuss:
 - **Team channel:** one running log per team that every member reads at the start of a run and may append to, with `@agent` or `@role` mentions that wake the one mentioned. Simple and visible; can get noisy.
 - **Direct messages:** an agent sends a message to another agent's session, as the user's chat does today; the receiver sees it on its next run. Precise; harder to follow from outside.

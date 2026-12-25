@@ -129,7 +129,10 @@ Every 10 minutes the build loop runs one iteration:
 - [x] Project, team and agent model (user direction, 2026-12-25): a project is any folder (git preferred; plain folders share it, no git); no OpenCode project import; eight predefined roles (dev, reviewer, ci, quant-researcher, quant-dev, trader, pnl-reporter, devops) with role files and defaults, plus custom roles; role pickers in New team (rows of role, count, interval) and Add agents; dialog bodies scroll with buttons in view.
 - [x] Deleting stops runs; purpose-file patterns; Choose button (user feedback, 2026-12-25): deleting a project, team or agent stops its runs in progress first (idle sessions cost nothing); purpose files accept files, folders and patterns such as `docs/*.md`; the New project folder field shrinks so Choose stays in the dialog.
 - [ ] Agent communication within and between teams: open design question, options in DESIGN.md; the user is still thinking about it.
-- [ ] Tickets are GitHub issues (user direction, 2026-12-25; design agreed in chat, needs the user's answers on public repos and labels before building): see DESIGN.md once written.
+- [x] Tickets are GitHub issues (user direction, 2026-12-25): opt-in per project with a GitHub remote; labels loop, loop:doing, loop:blocked, team:<name>; minute pull, immediate push through `gh`. Tested against a stand-in `gh`; not yet against a real repository.
+- [x] Management view (user feedback, 2026-12-25): team health cards on the Dashboard, "Needs you", one primary button plus ⋯ per page, compact agent cards, ticket list; unmatched purpose-file patterns save with a note.
+- [ ] Try GitHub issues on a real repository the user chooses (needs the user: which repo, and that posting there as their gh account is fine).
+- [ ] Web UI: bring it in line with the desktop's management view (team cards, ticket list, GitHub switch).
 - [ ] Repackage the release Loop.app so the user's app has teams and the board (needs the user's go-ahead: it closes their running Loop window).
 - [ ] Board: reorder items (drag or up/down), edit an item's title and detail, and assign an item to a team from the board.
 - [ ] Desktop: a per-team page (its agents, items and activity), reached from the team's row on Progress.
