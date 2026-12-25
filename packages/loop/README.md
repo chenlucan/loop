@@ -19,13 +19,13 @@ Click an agent's card to open its conversation in OpenCode's conversation view a
 
 ## Quick start
 
-A **project** is what you build (a repository and its purpose and design files). A **team** is who builds it (agents with roles and a mission). The **board** holds the project's work items, which agents take, finish, block on and propose.
+A **project** is what you build: a repository, a description and its purpose and design files. A **team** is who builds it: agents with roles and a mission. **Tasks** are the project's pre-defined work, which agents take, finish, block on and propose. (`momentum` below is just an example project name.)
 
 ```bash
 cd packages/loop
 
 # 1. A project: a git repo plus the files that describe its purpose and design.
-node src/cli.ts project create momentum --repo ~/code/momentum \
+node src/cli.ts project create momentum --repo ~/code/momentum --description "A momentum trading strategy" \
   --context docs/vision.md,docs/architecture.md --model github-copilot/claude-sonnet-5.5
 
 # 2. Launch a team: one lead every hour, twenty quant developers every 30 minutes, and the work they start with
@@ -33,7 +33,7 @@ node src/cli.ts project create momentum --repo ~/code/momentum \
 node src/cli.ts team create momentum research --mission "Find signals worth trading" \
   --member lead:1:60 --member quant-dev:20:30 --items work.txt
 
-# 3. Add more work at any time, and see where things stand.
+# 3. Add more tasks at any time, and see where things stand.
 node src/cli.ts item add momentum "Risk report :: daily drawdown and exposure" --team research
 node src/cli.ts board momentum
 
@@ -42,7 +42,7 @@ node src/cli.ts board momentum
 node src/cli.ts serve
 ```
 
-Leads, reviewers and read-only roles (CEO, CTO, PM...) plan: they read the board and propose items. Everyone else takes the next open item for their team on each run and reports it done, in progress or blocked. In the desktop app, Home shows the project's progress, the board, the teams and costs; click any agent or item to open its conversation.
+Leads, reviewers and read-only roles (CEO, CTO, PM...) plan: they read the board and propose items. Everyone else takes the next open item for their team on each run and reports it done, in progress or blocked. The desktop app has four sections, on Home and in the sidebar: Dashboard (progress for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation).
 
 ## Where things go
 

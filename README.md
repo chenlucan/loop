@@ -18,7 +18,7 @@ Loop is built on [OpenCode](https://github.com/anomalyco/opencode), the open sou
 | **Model** | Any model from any provider OpenCode supports, switchable at any time |
 | **Permissions** | `readonly` (for roles such as CEO, lawyer, reviewer), `builder`, or `full` |
 
-**Project, team, board.** A project is what you build: a repository and its purpose and design files. A team is who builds it: agents with roles and a shared mission, launched, paused and measured together. The board is the project's pre-defined work: leads and reviewers plan it, the others take the next item on each run and report it done, in progress or blocked. Loop is watched by progress (items finished, blockers, cost per item, per team and per project), not by reading chats, though every conversation is one click away.
+**Project, team, board.** A project is what you build: a repository and its purpose and design files. A team is who builds it: agents with roles and a shared mission, launched, paused and measured together. Tasks are the project's pre-defined work: leads and reviewers plan them, the others take the next task on each run and report it done, in progress or blocked. The app has four sections: Dashboard (progress, blockers and cost for all projects, a project or a team), Projects and Teams (new, list, edit) and Sessions (every agent's conversation, one click away).
 
 ## Get started
 
