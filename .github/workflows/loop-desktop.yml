@@ -30,6 +30,7 @@ env:
   OPENCODE_RUNE_TIPS: "off"
   OPENCODE_RUNE_START: home
   OPENCODE_RUNE_TAB_LAYOUT: vertical
+  OPENCODE_RUNE_HOME: plugin
   OPENCODE_RUNE_WORDMARK: loop
   # Placeholders until Loop has its own site and tracker.
   OPENCODE_RUNE_SITE_URL: https://github.com/chenlucan/loop

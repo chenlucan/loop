@@ -45,6 +45,7 @@ export OPENCODE_RUNE_UPDATER=off
 export OPENCODE_RUNE_TIPS=off
 export OPENCODE_RUNE_START=home
 export OPENCODE_RUNE_TAB_LAYOUT=vertical
+export OPENCODE_RUNE_HOME=plugin
 export OPENCODE_RUNE_WORDMARK=loop
 export OPENCODE_RUNE_SITE_URL="${LOOP_SITE_URL:-https://github.com/chenlucan/loop}"
 export OPENCODE_RUNE_DOCS_URL="${LOOP_DOCS_URL:-https://github.com/chenlucan/loop#readme}"
