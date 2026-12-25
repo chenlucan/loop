@@ -1,116 +1,82 @@
-<p align="center">
-  <a href="https://opencode.ai">
-    <picture>
-      <source srcset=".github/assets/logo-ornate-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset=".github/assets/logo-ornate-light.svg" media="(prefers-color-scheme: light)">
-      <img src=".github/assets/logo-ornate-light.svg" alt="OpenCode logo">
-    </picture>
-  </a>
-</p>
-<p align="center">The open source AI coding agent.</p>
-<p align="center">
-  <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
-  <a href="https://www.npmjs.com/package/@opencode/cli"><img alt="npm" src="https://img.shields.io/npm/v/@opencode/cli?style=flat-square" /></a>
-  <a href="https://github.com/anomalyco/opencode/actions/workflows/release.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/anomalyco/opencode/release.yml?style=flat-square&branch=dev" /></a>
-</p>
+# Loop
 
-<p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.it.md">Italiano</a> |
-  <a href="README.da.md">Dansk</a> |
-  <a href="README.ja.md">日本語</a> |
-  <a href="README.pl.md">Polski</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.bs.md">Bosanski</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.no.md">Norsk</a> |
-  <a href="README.br.md">Português (Brasil)</a> |
-  <a href="README.th.md">ไทย</a> |
-  <a href="README.tr.md">Türkçe</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.bn.md">বাংলা</a> |
-  <a href="README.gr.md">Ελληνικά</a> |
-  <a href="README.vi.md">Tiếng Việt</a>
-</p>
+**Run a team of AI agents on your project.** Loop is a desktop app and server for bootstrapping a digital team: give a project its purpose and design files, spawn agents with roles (a CEO, twenty quant developers, a reviewer, a lawyer...), and let each one work on its own schedule, in its own git worktree, with any model you have access to. Click an agent to read its conversation and steer it.
 
-[![OpenCode Terminal UI](services/site/public/v1/docs/assets/lander/screenshot.png)](https://opencode.ai)
+Loop is built on [OpenCode](https://github.com/anomalyco/opencode), the open source coding agent, and uses it for everything an agent does: models and providers, tools, permissions, sessions and the conversation view.
 
----
+> Loop is early. Expect rough edges and breaking changes.
 
-### Installation
+## What an agent has
+
+| | |
+|---|---|
+| **ID** | A short ID such as `#6cbe77`, shown on its card and written into every commit it makes |
+| **Role** | Reads `roles/<role>.md` by default (for example `roles/CEO.md`) |
+| **Schedule** | Runs every N minutes, after a teammate's output changes, or on demand |
+| **Task, inputs, output** | What to work on, which files to read, and the output file it keeps up to date for the team |
+| **Worktree and repo** | Its own branch `loop/<project>/<agent>`, so agents don't overwrite each other |
+| **Model** | Any model from any provider OpenCode supports, switchable at any time |
+| **Permissions** | `readonly` (for roles such as CEO, lawyer, reviewer), `builder`, or `full` |
+
+Agents claim a task before starting it, so two agents don't do the same work, and each run sees what its teammates recently did.
+
+## Get started
+
+You need:
+- **Node.js 24** or newer. Loop's server has no dependencies, so there's no `npm install`.
+- **The OpenCode CLI**, signed in to the providers you want to use. See [OpenCode's installation guide](https://github.com/anomalyco/opencode#installation), then check with `opencode models`.
+- **git.**
 
 ```bash
-# YOLO
-curl -fsSL https://opencode.ai/v2/install | bash
+cd packages/loop
 
-# Package managers
-npm i -g @opencode/cli@latest      # or bun/pnpm/yarn
-brew install anomalyco/tap/opencode-v2 # macOS and Linux (recommended, always up to date)
-brew install opencode              # macOS and Linux (official brew formula, updated less)
-sudo pacman -S opencode            # Arch Linux (Stable)
-paru -S opencode-beta              # Arch Linux (Latest from AUR)
-mise use -g opencode               # Any OS
-nix run github:anomalyco/opencode  # Nix
+# A project is a git repo plus the files that describe its purpose and design.
+node src/cli.ts project create momentum --repo ~/code/momentum \
+  --context docs/vision.md,docs/architecture.md
+
+# One CEO every hour, twenty quant developers every 30 minutes.
+node src/cli.ts agent add momentum --role CEO --every 60
+node src/cli.ts agent add momentum --role quant-dev --count 20 --every 30
+
+# Start the server and web UI at http://127.0.0.1:7420, then turn the scheduler on.
+node src/cli.ts serve
 ```
 
-> [!TIP]
-> Remove versions older than 0.1.x before installing.
+See [packages/loop/README.md](packages/loop/README.md) for every command, setting and file location.
 
-### Desktop App (BETA)
+## Desktop app
 
-OpenCode is also available as a desktop application. Download it from [opencode.ai/download](https://opencode.ai/download).
+The Loop desktop app is OpenCode's desktop app (written in Rust on the Rune UI framework) built as Loop: Loop's name and wordmark, its own data folder, no OpenCode updater, the Team view and dashboard on Home, and the Loop server started inside the app.
 
-| Platform              | Download                           |
-| --------------------- | ---------------------------------- |
-| macOS (Apple Silicon) | `opencode-desktop-mac-arm64.dmg`   |
-| macOS (Intel)         | `opencode-desktop-mac-x64.dmg`     |
-| Windows               | `opencode-desktop-win-x64.exe`     |
-| Linux                 | `.deb`, `.rpm`, or `.AppImage`     |
+To build it on macOS you need Rust, in addition to the requirements above:
 
 ```bash
-# macOS (Homebrew)
-brew install --cask opencode-desktop
+packages/loop/desktop/package-mac.sh && open packages/loop/desktop/build/Loop.app
 ```
 
-To build OpenCode (Rune) from source or try `dev` desktop builds, see [`packages/desktop`](./packages/desktop).
+For a self-contained, signed release build (Node.js bundled), see [packages/loop/desktop](packages/loop/desktop). Windows and Linux builds come from the [Loop desktop workflow](.github/workflows/loop-desktop.yml).
 
-#### Installation Directory
+## Safety
 
-The install script installs OpenCode to `$HOME/.opencode/bin`.
+Agents run unattended through `opencode run --auto`, which approves every action their permission profile doesn't deny. A `builder` agent can run shell commands as your user. Worktrees keep agents off each other's files, not off your machine, so run builders in a container or a dedicated machine before leaving Loop running unattended.
 
-### Agents
+## How this repository is organized
 
-OpenCode includes two built-in agents you can switch between with the `Tab` key.
+This repository is a fork of OpenCode. Loop adds to it, and keeps OpenCode's code so it can follow OpenCode's updates.
 
-- **build** - Default, full-access agent for development work
-- **plan** - Read-only agent for analysis and code exploration
-  - Denies file edits by default
-  - Asks permission before running bash commands
-  - Ideal for exploring unfamiliar codebases or planning changes
+| Path | What |
+|---|---|
+| [`packages/loop`](packages/loop) | Loop: server, CLI, web UI, desktop plugin and packaging |
+| [`packages/loop/DESIGN.md`](packages/loop/DESIGN.md) | How Loop works, and where it's going |
+| [`packages/desktop`](packages/desktop) | OpenCode's desktop app, with build-time switches that let it be built as Loop |
+| everything else | OpenCode, as upstream |
 
-Also included is a **general** subagent for complex searches and multistep tasks.
-This is used internally and can be invoked using `@general` in messages.
+The `README.*.md` translations, `CONTRIBUTING.md` and the other root files describe OpenCode and are kept as they are upstream.
 
-Learn more about [agents](https://opencode.ai/docs/agents).
+## Contributing
 
-### Documentation
+Issues and pull requests are welcome at [github.com/chenlucan/loop](https://github.com/chenlucan/loop/issues). Changes to OpenCode itself, rather than to Loop, are best proposed [upstream](https://github.com/anomalyco/opencode).
 
-For more info on how to configure OpenCode, [**head over to our docs**](https://opencode.ai/docs).
+## License
 
-### Contributing
-
-If you're interested in contributing to OpenCode, please read our [contributing docs](./CONTRIBUTING.md) before submitting a pull request.
-
-### Building on OpenCode
-
-If you are working on a project that's related to OpenCode and is using "opencode" as part of its name, for example "opencode-dashboard" or "opencode-mobile", please add a note to your README to clarify that it is not built by the OpenCode team and is not affiliated with us in any way.
-
----
-
-**Join our community** [Discord](https://discord.gg/opencode) | [X.com](https://x.com/opencode)
+MIT, like OpenCode. See [LICENSE](LICENSE). Loop is not affiliated with or endorsed by the OpenCode project.
