@@ -34,7 +34,7 @@ whatsnew.init = function (input) {
     if (!version || previousVersion === version) {
         return [DONE, []];
     }
-    if (!previousVersion || !input.enabled || input.channel === "dev" || whatsnew.isDevVersion(version)) {
+    if (!previousVersion || !input.enabled || input.channel === "dev" || input.channel === "local" || whatsnew.isDevVersion(version)) {
         return [DONE, [{ type: "mark-seen", version, tag: previousTag }]];
     }
     return [

@@ -362,7 +362,7 @@ fn log_suppressed_once(gate: HostGate) {
             "scratch root (RUNE_DIRS_ROOT); set OPENCODE_RUNE_ALLOW_HARNESS_UPDATES=1 or debug OPENCODE_RUNE_UPDATE_FEED to opt in"
         }
         HostGate::PackageManaged => "package-managed install (Nix)",
-        HostGate::EnvDisabled => "disabled via OPENCODE_DISABLE_AUTOUPDATE",
+        HostGate::EnvDisabled => "disabled via OPENCODE_DISABLE_AUTOUPDATE or OPENCODE_RUNE_UPDATER=off",
         HostGate::Policy(_) => return,
     };
     if !LOGGED.swap(true, Ordering::Relaxed) {

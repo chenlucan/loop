@@ -224,7 +224,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const previousTag = typeof previous.tag === "string" && previous.tag.trim() !== "" ? previous.tag.trim() : null;
     const notesEnabled = boolPref(releaseNotes.Get(), true);
     if (currentVersion && previousVersion !== currentVersion) {
-        if (!previousVersion || !notesEnabled || App.Channel === "dev" || getWhatsNew().isDevVersion(currentVersion)) {
+        // Local builds (developers' and white-label builds) aren't releases: OpenCode's changelog doesn't list them.
+        if (!previousVersion || !notesEnabled || App.Channel === "dev" || App.Channel === "local" || getWhatsNew().isDevVersion(currentVersion)) {
             const next = { version: currentVersion };
             if (typeof previousTag === "string" && previousTag !== "") {
                 next.tag = previousTag;
