@@ -7,15 +7,18 @@ import { Runner, running } from "./runner.ts"
 
 // Operations shared by the CLI and the HTTP API. Input arrives already parsed; this layer fills defaults and checks.
 export const Loop = {
-  createProject(input: { name: string; description?: string; repo: string; baseBranch?: string; contextFiles?: string[]; rolesDir?: string; defaultModel?: string }) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(input.name)) throw new Error("Project name may use letters, digits, '.', '_' and '-'")
-    if (Store.project(input.name)) throw new Error(`Project ${input.name} already exists`)
+  createProject(input: { name?: string; description?: string; repo: string; baseBranch?: string; contextFiles?: string[]; rolesDir?: string; defaultModel?: string }) {
     const repo = path.resolve(input.repo)
+    // Without a name, the project is named after its folder.
+    const name = input.name || freeName(path.basename(repo))
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) throw new Error("Project name may use letters, digits, '.', '_' and '-'")
+    if (Store.project(name)) throw new Error(`Project ${name} already exists`)
+    if (Store.projects().some((p) => p.repo === repo)) throw new Error(`${repo} is already a Loop project`)
     if (!existsSync(path.join(repo, ".git"))) throw new Error(`${repo} is not a git repository`)
     const missing = (input.contextFiles ?? []).filter((file) => !existsSync(path.resolve(repo, file)))
     if (missing.length) throw new Error(`Not found in the repo: ${missing.join(", ")}`)
     return Store.createProject({
-      name: input.name,
+      name,
       description: input.description?.trim() ?? "",
       repo,
       baseBranch: input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD"),
@@ -23,6 +26,34 @@ export const Loop = {
       rolesDir: input.rolesDir || "roles",
       defaultModel: input.defaultModel ?? "",
     })
+  },
+
+  // OpenCode's own projects that are git repositories and not Loop projects yet, newest first.
+  openCodeProjects() {
+    const loopRepos = new Set(Store.projects().map((p) => p.repo))
+    const seen = new Set<string>()
+    return readOpenCodeProjects()
+      .filter((p) => !loopRepos.has(p.path) && !seen.has(p.path) && seen.add(p.path))
+      .map((p) => ({ ...p, name: path.basename(p.path) }))
+  },
+
+  // Adopts git projects added in OpenCode since Loop first looked, so "Add project" anywhere in the app makes a Loop
+  // project. Projects that existed before stay suggestions (`openCodeProjects`), so old folders don't flood Loop.
+  syncOpenCodeProjects() {
+    const all = readOpenCodeProjects()
+    const known = Store.setting("opencode_projects_seen")
+    const seen = new Set<string>(known ? JSON.parse(known) : all.map((p) => p.id))
+    const fresh = known ? all.filter((p) => !seen.has(p.id)) : []
+    const adopted = fresh.flatMap((p) => {
+      try {
+        return [Loop.createProject({ repo: p.path })]
+      } catch {
+        return []
+      }
+    })
+    for (const p of all) seen.add(p.id)
+    Store.setSetting("opencode_projects_seen", JSON.stringify([...seen]))
+    return adopted
   },
 
   // The name and repository stay as created: worktrees, branches and output folders are named after them.
@@ -328,6 +359,29 @@ export const Loop = {
 }
 
 let modelCache: { at: number; list: string[] } | undefined
+
+// OpenCode's projects that are git repositories, from its background service. Empty when OpenCode can't be reached.
+function readOpenCodeProjects() {
+  try {
+    const out = execFileSync(process.env.LOOP_OPENCODE ?? "opencode", ["api", "GET", "/api/project"], { encoding: "utf8", timeout: 20_000, maxBuffer: 32 * 1024 * 1024 })
+    const list = JSON.parse(out) as { id: string; canonical?: string; vcs?: string; time?: { updated?: number; created?: number } }[]
+    return list
+      .filter((p) => p.vcs === "git" && p.canonical && existsSync(path.join(p.canonical, ".git")))
+      .sort((a, b) => (b.time?.updated ?? b.time?.created ?? 0) - (a.time?.updated ?? a.time?.created ?? 0))
+      .map((p) => ({ id: p.id, path: path.resolve(p.canonical!) }))
+  } catch {
+    return []
+  }
+}
+
+// `base`, or `base-2`, `base-3`… when taken, made a valid project name.
+function freeName(base: string) {
+  const clean = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "") || "project"
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? clean : `${clean}-${n}`
+    if (!Store.project(name)) return name
+  }
+}
 
 function nextNames(role: string, taken: Set<string>, count: number) {
   const names: string[] = []
