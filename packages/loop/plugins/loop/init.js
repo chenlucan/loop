@@ -78,7 +78,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     const post = (path) => send("POST", path, {});
-    const errorOf = (res) => (res ? (res.json && res.json.error) || res.text || `HTTP ${res.status}` : "Loop server unreachable");
+    const errorOf = (res) => (res ? (res.json && res.json.error) || res.text || (res.status ? `HTTP ${res.status}` : "The Loop server didn't answer in time") : "Loop server unreachable");
     const projects = () => (state.kind === "ready" ? state.data.projects : []);
     const allTeams = () => projects().flatMap((p) => p.teams.map((t) => ({ ...t, project: p })));
     const allAgents = () => projects().flatMap((p) => p.agents);
@@ -955,7 +955,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const d = detailFor();
         const teams = allTeams().filter((t) => t.projectId === project.id);
         const githubLine = project.github
-            ? ui.row({ gap: 6, align: "center" }, [ui.icon("github", { size: 14, color: "icon-base" }), ui.text(`Tickets are GitHub issues labeled "loop" in ${project.github}.`, LABEL)])
+            ? ui.row({ gap: 6, align: "center" }, [ui.icon("github", { size: 14, color: "icon-base" }), ui.text(`Tickets are GitHub issues labeled "loop" in ${project.github}.`, LABEL), syncText(project.githubSync)])
             : project.githubRemote
               ? ui.row({ gap: 8, align: "center", pad: 10, radius: 8, fill: "surface-1", border: "border-weak" }, [
                     ui.icon("github", { size: 14, color: "icon-base" }),
@@ -993,6 +993,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 d && d.board ? ticketList(view, project, d.board.items) : ui.text("Loading tickets…", LABEL),
             ]),
         ]);
+    }
+
+    // Live sync state: connecting with progress, the last check, or what went wrong.
+    function syncText(sync) {
+        if (!sync) return null;
+        if (sync.state === "connecting") return ui.text(sync.total ? `Connecting: filed ${sync.filed} of ${sync.total} tickets…` : "Connecting…", { size: 12, color: "status-warning" });
+        if (sync.state === "error") return ui.text(`Sync failed: ${sync.error}`, { size: 12, color: "status-danger", wrap: true, w: 420 });
+        return sync.at ? ui.text(`· synced ${ago(sync.at)}`, { size: 12, color: "text-weaker" }) : null;
     }
 
     // Connecting posts to GitHub as the account gh is signed in with, so say so first.

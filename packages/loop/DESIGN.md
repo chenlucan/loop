@@ -97,7 +97,8 @@ Each card shows the team's roles (with icons), a progress bar, what's in progres
 
 **Tickets as GitHub issues.** A project whose folder has a GitHub remote can switch its tickets to GitHub issues (the project page offers it; switching is explicit, because it posts as the account `gh` is signed in with):
 - Issues labeled `loop` are the project's tickets. Open is to do, `loop:doing` in progress, `loop:blocked` blocked, closed done; `team:<name>` is the team.
-- Loop reads them every minute: new issues become tickets, and edits or closes made on GitHub win.
+- Loop checks every 15 seconds for issues changed since its last check (one cheap request when nothing changed): new issues become tickets, and edits or closes made on GitHub win. Webhooks would be instant but need a public address, which a desktop app doesn't have.
+- Connecting answers at once and files the existing tickets in the background, one project queue, so clicking twice can't file them twice. The project page shows the progress, then "synced Ns ago" or the error.
 - Changes made in Loop go to GitHub at once, in order per project: new tickets and agents' proposals become issues ("Filed by quant-dev-1 #f0e5b0 in Loop"), taking a ticket adds `loop:doing` and a comment naming the agent, a blocked or done report becomes a comment (and closes the issue when done), and deleting a ticket closes its issue as "not planned".
 - Agents never call GitHub; they keep writing `Ticket: …` lines, and Loop does the rest.
 - Switching off keeps the issues and stops syncing.

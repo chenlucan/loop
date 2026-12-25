@@ -3,10 +3,11 @@ import { Store, type Item, type ItemChange, type Project } from "./store.ts"
 
 // Tickets as GitHub issues. A connected project's tickets are the issues labeled `loop` in its repository:
 //   open → to do, label `loop:doing` → in progress, `loop:blocked` → blocked, closed → done, `team:<name>` → team.
-// GitHub is read every minute; changes made in Loop (by people or agents) are sent at once, one at a time per
-// project. Everything goes through the `gh` CLI, so it acts as the account `gh` is signed in with.
+// Changes made in Loop (by people or agents) are sent at once, one at a time per project. GitHub is checked every
+// 15 seconds for issues changed since the last check (one cheap request when nothing changed). Everything goes
+// through the `gh` CLI, so it acts as the account `gh` is signed in with.
 const gh = process.env.LOOP_GH ?? "gh"
-const SYNC_MS = 60_000
+const SYNC_MS = Number(process.env.LOOP_GH_SYNC_MS) || 15_000
 const LABELS = [
   { name: "loop", color: "5319e7", description: "A ticket for Loop's agents" },
   { name: "loop:doing", color: "fbca04", description: "A Loop agent is working on it" },
@@ -35,39 +36,60 @@ export const GitHub = {
     }
   },
 
-  // Connects a project's tickets to its repository's issues: creates the labels, imports labeled issues and sends the
-  // tickets Loop already has.
-  async connect(project: Project) {
+  // Connects a project's tickets to its repository's issues. Answers at once; the labels, the import and filing the
+  // tickets Loop already has run in the project's queue, so a second click can't file them twice.
+  connect(project: Project) {
     const repo = GitHub.remote(project.repo)
     if (!repo) throw new Error("This project's folder has no GitHub remote")
-    for (const label of LABELS) await run(["label", "create", label.name, "--color", label.color, "--description", label.description, "--force", "-R", repo])
-    for (const team of Store.teams(project.id)) await run(["label", "create", teamLabel(team.name), "--color", "0e8a16", "--force", "-R", repo])
+    if (project.github) return { repo: project.github, account: GitHub.account(), ...GitHub.status(project.id) }
     const connected = Store.updateProject(project.id, { github: repo })!
-    await GitHub.pull(connected)
-    // Tickets Loop had before connecting: each becomes an issue in the state it's in.
-    for (const item of Store.items(project.id).filter((i) => !i.issue)) {
-      const issue = await push({ kind: "created", item, by: item.createdBy, source: "loop" })
-      if (issue && item.status !== "todo") await sendStatus(connected.github, issue, "todo", item.status, item.result, agentName(item.agentId || item.createdBy))
-    }
-    return { repo, account: GitHub.account() }
+    sync.set(project.id, { state: "connecting", at: 0, error: "", filed: 0, total: 0 })
+    queue(project.id, async () => {
+      try {
+        for (const label of LABELS) await run(["label", "create", label.name, "--color", label.color, "--description", label.description, "--force", "-R", repo])
+        for (const team of Store.teams(project.id)) await run(["label", "create", teamLabel(team.name), "--color", "0e8a16", "--force", "-R", repo])
+        await GitHub.pull(connected)
+        // Tickets Loop had before connecting: each becomes an issue in the state it's in.
+        const unfiled = Store.items(project.id).filter((i) => !i.issue)
+        note(project.id, { total: unfiled.length })
+        for (const item of unfiled) {
+          if (Store.item(item.id)?.issue) continue
+          const issue = await push({ kind: "created", item, by: item.createdBy, source: "loop" })
+          if (issue && item.status !== "todo") await sendStatus(repo, issue, "todo", item.status, item.result, agentName(item.agentId || item.createdBy))
+          note(project.id, { filed: GitHub.status(project.id).filed + 1 })
+        }
+        note(project.id, { state: "ok", at: Date.now() })
+      } catch (error) {
+        note(project.id, { state: "error", error: message(error) })
+      }
+    })
+    return { repo, account: GitHub.account(), ...GitHub.status(project.id) }
   },
 
-  disconnect: (project: Project) => Store.updateProject(project.id, { github: "" }),
+  // How the project's GitHub sync is doing: connecting (with progress), ok (with the last check) or error.
+  status: (projectId: string) => sync.get(projectId) ?? { state: "ok", at: 0, error: "", filed: 0, total: 0 },
 
-  // Reads the project's `loop` issues and brings Loop's tickets in line: new issues become tickets, edits and state
-  // changes made on GitHub win.
+  disconnect(project: Project) {
+    sync.delete(project.id)
+    since.delete(project.id)
+    return Store.updateProject(project.id, { github: "" })
+  },
+
+  // Reads the project's `loop` issues changed since the last read (all of them the first time) and brings Loop's
+  // tickets in line: new issues become tickets, edits and state changes made on GitHub win.
   async pull(project: Project) {
-    const out = await run(["issue", "list", "-R", project.github, "--label", "loop", "--state", "all", "--limit", "500", "--json", "number,title,body,state,labels,url"])
-    const issues = JSON.parse(out || "[]") as { number: number; title: string; body: string; state: string; labels: { name: string }[]; url: string }[]
+    const from = since.get(project.id)
+    const out = await run(["api", "--paginate", "--slurp", `repos/${project.github}/issues?labels=loop&state=all&per_page=100${from ? `&since=${from}` : ""}`])
+    const issues = (JSON.parse(out || "[]") as GitHubIssue[][]).flat().filter((issue) => !issue.pull_request)
     const teams = Store.teams(project.id)
     for (const issue of issues) {
       const labels = issue.labels.map((l) => l.name)
-      const status = issue.state.toUpperCase() === "CLOSED" ? "done" : labels.includes("loop:blocked") ? "blocked" : labels.includes("loop:doing") ? "doing" : "todo"
+      const status = issue.state === "closed" ? "done" : labels.includes("loop:blocked") ? "blocked" : labels.includes("loop:doing") ? "doing" : "todo"
       const team = teams.find((t) => labels.includes(teamLabel(t.name)))
       const detail = stripFooter(issue.body ?? "")
       const item = Store.itemByIssue(project.id, issue.number)
       if (!item) {
-        Store.createItem({ projectId: project.id, title: issue.title, detail, status, teamId: team?.id ?? "", createdBy: "github", issue: issue.number, url: issue.url }, "github")
+        Store.createItem({ projectId: project.id, title: issue.title, detail, status, teamId: team?.id ?? "", createdBy: "github", issue: issue.number, url: issue.html_url }, "github")
         continue
       }
       const patch = {
@@ -75,13 +97,17 @@ export const GitHub = {
         ...(item.detail !== detail ? { detail } : {}),
         ...(item.status !== status ? { status } : {}),
         ...(team && item.teamId !== team.id ? { teamId: team.id } : {}),
-        ...(item.url !== issue.url ? { url: issue.url } : {}),
+        ...(item.url !== issue.html_url ? { url: issue.html_url } : {}),
       } as Partial<Item>
       if (Object.keys(patch).length) Store.updateItem(item.id, patch, "github", "github")
     }
+    // GitHub's `since` compares update times, so the next read starts at the newest one seen.
+    const newest = issues.map((i) => i.updated_at).sort().at(-1)
+    if (newest) since.set(project.id, newest)
+    if (GitHub.status(project.id).state !== "connecting") note(project.id, { state: "ok", at: Date.now(), error: "" })
   },
 
-  // Starts the minute-by-minute sync and sends Loop's ticket changes to GitHub.
+  // Starts the 15-second sync and sends Loop's ticket changes to GitHub.
   start() {
     Store.onItemChange((change) => {
       if (change.source === "github") return
@@ -90,17 +116,25 @@ export const GitHub = {
     })
     const tick = () =>
       setTimeout(async () => {
-        for (const project of Store.projects().filter((p) => p.github)) await queue(project.id, () => GitHub.pull(project)).catch(() => {})
+        for (const project of Store.projects().filter((p) => p.github))
+          await queue(project.id, () => GitHub.pull(project).catch((error) => note(project.id, { state: "error", error: message(error) })))
         tick()
       }, SYNC_MS).unref()
     tick()
   },
 }
 
+type GitHubIssue = { number: number; title: string; body: string | null; state: string; labels: { name: string }[]; html_url: string; updated_at: string; pull_request?: unknown }
+type Sync = { state: "connecting" | "ok" | "error"; at: number; error: string; filed: number; total: number }
+const sync = new Map<string, Sync>()
+const since = new Map<string, string>()
+const note = (projectId: string, patch: Partial<Sync>) => sync.set(projectId, { ...GitHub.status(projectId), ...patch })
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 // One chain of GitHub calls per project, so a ticket's create and its first status change arrive in order.
 const chains = new Map<string, Promise<unknown>>()
 function queue(projectId: string, work: () => Promise<unknown>) {
-  const next = (chains.get(projectId) ?? Promise.resolve()).then(work, work).catch((error) => console.error(`GitHub: ${error instanceof Error ? error.message : error}`))
+  const next = (chains.get(projectId) ?? Promise.resolve()).then(work, work).catch((error) => console.error(`GitHub: ${message(error)}`))
   chains.set(projectId, next)
   return next
 }
