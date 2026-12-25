@@ -46,6 +46,33 @@ What OpenCode does not have, and Loop adds: projects that group agents, roles as
 - `contextFiles`: files that describe the project's purpose and design, for example `docs/vision.md` and `docs/architecture.md`. Every agent is told to read them.
 - `rolesDir`: where role files live, default `roles/` inside the repo. Role files are versioned and reviewed like code.
 
+**Project, team and board: what each one is.** These are three separate things, because they answer different questions:
+
+| | Answers | Holds |
+|---|---|---|
+| **Project** | *What* are we building? | One repository, its purpose and design files, its board, the agents' outputs |
+| **Team** | *Who* works on it? | A group of agents in a project with a shared mission, launched, paused and measured together |
+| **Board** | *How far* along is it? | The project's work items and their history |
+
+A project has one board and one or more teams. Merging project and team would work for one team per repository, but not for a research team and a build team on the same code, or a reviewer team that checks another team's work. So they stay separate, but a new project starts with a team named `core`, and the first team you launch replaces it while it's still empty. With one team, you never have to think about the difference.
+
+**Team.** `name`, `mission` (sentences every member reads at the top of each run) and its agents. **Launch team** creates the team, N agents of each role ("lead 1 60", "quant-dev 3 30": role, how many, every how many minutes) and the work it starts with, in one step. A team can be paused and resumed as a unit. Deleting a team deletes its agents and returns its unfinished items to the board, for any team.
+
+**Work item.** One piece of pre-defined work on the board: `title`, optional `detail`, `status` (`todo`, `doing`, `blocked`, `done`), the team it belongs to (or any team), the agent working on it, and the latest note (what was delivered, or what is in the way). Every change is recorded with who made it, which is what the activity feed shows.
+
+**How agents use the board.** Each agent has an item mode, from its role:
+- **take** (builders: developers, analysts...): when a scheduled run starts, the agent keeps the item it has in progress, or takes the first open item for its team, then for any team. Taking is atomic, so two agents starting at once get different items. The run's reply ends with `Item: done — …`, `Item: in progress — …` or `Item: blocked — …`, which Loop applies to the item.
+- **plan** (CEO, CTO, PM, leads, reviewers, architects, and every read-only agent): sees the whole board and proposes the work the team should do next.
+
+Any agent may propose items with lines like `New item: <title> :: <detail>` in its reply (at most five per run, duplicates of open items ignored). Proposals join the agent's team's board. So a lead plans, developers deliver, reviewers check and propose fixes, and the user steers by adding, reordering, reopening or unblocking items.
+
+**Progress is the main view.** Loop is watched at the level of the team and the project, not the individual chat:
+- **Loop:** every project's progress bar, items finished this week, teams, agents, cost.
+- **Project:** done, in progress, blocked (with each blocker and an action) and to do; items finished and cost per finished item this week; every team's progress; the activity feed.
+- **Team:** its own progress, agents running and paused, and cost.
+
+Conversations are still one click away, from an agent's card or a board item, for when something needs a closer look.
+
 **Role.** A markdown file, `<rolesDir>/<role>.md`, that says who the agent is, what it cares about and what it must not do. Adding an agent with role `CEO` reads `roles/CEO.md` by default. If the file doesn't exist, Loop creates it from a starter template the user can edit.
 
 **Agent.** One worker in a project.
