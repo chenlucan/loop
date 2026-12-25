@@ -1,0 +1,8 @@
+#:schema ../../../desktop/plugins/plugin.schema.json
+id = "loop"
+name = "Loop"
+version = "0.1.0"
+contract = "1.22"
+description = "Your digital team: every Loop agent, its role, model and status. Click one to open its conversation."
+entry = "init.js"
+capabilities = ["network"]
