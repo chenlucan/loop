@@ -873,11 +873,18 @@ module.exports = plugin.defineWindow((ctx) => {
         const count = (h) => teams.filter((t) => t.status.health === h).length;
         const summary = [`${plural(teams.length, "team")}`, `${allAgents().length} agents`, `${state.data.running} running`, count("blocked") ? `${count("blocked")} blocked` : null, count("attention") ? `${count("attention")} need attention` : null].filter(Boolean).join(" · ");
         const needs = teams.flatMap((t) => t.status.blockedOn.map((b, n) => ({ key: `${t.id}-${n}`, team: t, ...b })));
+        const merges = teams.filter((t) => t.project.mergePolicy !== "agents").flatMap((t) => (t.status.toMerge || []).map((m) => ({ key: `${t.id}-pr-${m.pr}`, team: t, ...m })));
         return ui.col({ gap: 16 }, [
             pageHead(view, { title: "Dashboard", subtitle: summary, actions: [schedulerSwitch(view)] }),
             teams.length ? teamGrid(view, teams) : empty("No teams yet.", button(view, "loop-dash-new-team", "New team", () => openNewTeam(projects()[0].id), "primary")),
-            needs.length ? ui.col({ gap: 4 }, [
+            needs.length || merges.length ? ui.col({ gap: 4 }, [
                 ui.text("NEEDS YOU", { size: 11, color: "status-danger" }),
+                ...merges.map((m) => ui.row({ key: `merge-${m.key}`, gap: 8, align: "center", py: 3, px: 6, radius: 6, hover: "surface-hover", cursor: "pointer", label: `Open pull request #${m.pr}`, onPress: view.Handler(() => System.OpenExternal(m.url)) }, [
+                    ui.icon("branch", { size: 14, color: "status-info" }),
+                    ui.text(`Approved, ready to merge: PR #${m.pr} ${m.title}`, { size: 12, color: "text-base", wrap: true, w: 560 }),
+                    ui.spacer(),
+                    ui.text(`${m.team.project.name} / ${m.team.name}`, SMALL),
+                ])),
                 ...needs.map((n) => ui.row({ key: `need-${n.key}`, gap: 8, align: "center", py: 3, px: 6, radius: 6, hover: "surface-hover", cursor: "pointer", onPress: view.Handler(() => go("teams", n.team.id)) }, [
                     ui.icon("circle-exclamation", { size: 14, color: "status-danger" }),
                     ui.text(`${n.title}${n.why ? `: ${n.why}` : ""}`, { size: 12, color: "text-base", wrap: true, w: 560 }),
@@ -918,7 +925,9 @@ module.exports = plugin.defineWindow((ctx) => {
         const done = items.filter((i) => i.status === "done").toSorted((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
         const teams = new Map(project.teams.map((t) => [t.id, t.name]));
         const row = (item) => ui.row({ key: `tk-${item.id}`, gap: 8, align: "center", py: 5, px: 6, radius: 6, hover: "surface-hover" }, [
-            ui.badge({ key: `tkb-${item.id}`, text: TICKET[item.status].label, variant: TICKET[item.status].variant }),
+            item.status === "review" && item.review === "approved"
+                ? ui.badge({ key: `tkb-${item.id}`, text: "Approved", variant: "success" })
+                : ui.badge({ key: `tkb-${item.id}`, text: TICKET[item.status].label, variant: TICKET[item.status].variant }),
             ui.col({ w: 430, gap: 1 }, [
                 ui.text(item.title, { size: 13, color: item.status === "done" ? "text-weak" : "text-strong", noWrap: true, truncate: true, w: 430 }),
                 item.result ? ui.text(item.result, { size: 11, color: item.status === "blocked" ? "status-danger" : "text-weaker", noWrap: true, truncate: true, w: 430 }) : null,
@@ -975,6 +984,10 @@ module.exports = plugin.defineWindow((ctx) => {
             ? ui.col({ gap: 6 }, [
                   ui.row({ gap: 6, align: "center" }, [ui.icon("github", { size: 14, color: "icon-base" }), ui.text(`Tickets are GitHub issues labeled "loop" in ${project.github}.`, LABEL), syncText(project.githubSync)]),
                   project.git ? pullRequestSwitch(view, project) : null,
+                  project.pullRequests ? ui.row({ gap: 8, align: "center" }, [
+                      ui.text("Merging", LABEL),
+                      ui.select({ key: `${project.id}-merge`, value: project.mergePolicy, options: [{ value: "person", label: "A person merges approved pull requests" }, { value: "agents", label: "Loop merges once a reviewer approved and CI passed" }], onChange: view.Handler((event) => send("PATCH", `/api/projects/${project.id}`, { mergePolicy: event.value })) }),
+                  ]) : null,
               ])
             : project.githubRemote
               ? ui.row({ gap: 8, align: "center", pad: 10, radius: 8, fill: "surface-1", border: "border-weak" }, [
@@ -1127,7 +1140,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ]),
                 ]),
                 agent.running && now ? ui.shimmer(line, lineStyle) : ui.text(line, lineStyle),
-                ticket && ticket.pr ? ui.row({ gap: 4, align: "center" }, [ui.icon("branch", { size: 12, color: "status-info" }), ui.text(`PR #${ticket.pr} in review`, { size: 11, color: "status-info" })]) : null,
+                ticket && ticket.pr ? ui.row({ gap: 4, align: "center" }, [ui.icon("branch", { size: 12, color: "status-info" }), ui.text(`PR #${ticket.pr} ${ticket.review === "approved" ? "approved" : ticket.review === "changes" ? "needs changes" : "in review"}`, { size: 11, color: "status-info" })]) : null,
                 ui.row({ gap: 6, align: "center" }, [
                     ui.icon("clock", { size: 12, color: "icon-weak" }),
                     ui.text(`${schedule(agent)} · ${(agent.model || "default model").split("/").pop()}`, { size: 11, color: "text-weaker", noWrap: true, truncate: true, grow: 1, shrink: true, minW: 0 }),
