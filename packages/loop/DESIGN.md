@@ -40,7 +40,7 @@ What OpenCode does not have, and Loop adds: projects that group agents, roles as
 
 ### Concepts
 
-**Project.** A named piece of work tied to one git repository.
+**Project.** A named piece of work tied to one git repository, with a short description of what it is.
 - `repo`: path to the git repository.
 - `baseBranch`: the branch worktrees start from (default: the repo's current branch).
 - `contextFiles`: files that describe the project's purpose and design, for example `docs/vision.md` and `docs/architecture.md`. Every agent is told to read them.
@@ -65,6 +65,14 @@ A project has one board and one or more teams. Merging project and team would wo
 - **plan** (CEO, CTO, PM, leads, reviewers, architects, and every read-only agent): sees the whole board and proposes the work the team should do next.
 
 Any agent may propose items with lines like `New item: <title> :: <detail>` in its reply (at most five per run, duplicates of open items ignored). Proposals join the agent's team's board. So a lead plans, developers deliver, reviewers check and propose fixes, and the user steers by adding, reordering, reopening or unblocking items.
+
+**The app's four sections.** Home and the sidebar have the same four sections:
+- **Dashboard:** progress over the last 7 days for all projects, one project or one team (picked at the top), with blockers, team progress, activity, and runs, models and cost.
+- **Projects:** the list (name, description, progress), **New project** (name, what it is, repository folder with a folder picker, purpose and design files, base branch, default model), and each project's page: **Edit** (description, files, base branch, model; the name and repository stay, because worktrees and branches are named after them), **Delete** (refused while an agent runs; the repository and branches stay), **Add tasks**, **New team**, its teams and its tasks.
+- **Teams:** the list (name, project, mission, agents, progress), **New team** (project, name, mission, agents as "role count every", model, tasks to start with), and each team's page: **Edit** (name, mission), **Delete**, **Pause or resume**, **Add tasks**, **Add agents**, its agents (run, settings including moving to another team, delete) and its tasks.
+- **Sessions:** every agent's OpenCode session, newest activity first, filtered by project or team; click one to read and steer.
+
+In the interface, work items are called **tasks**. An agent's own `task` field is labeled **standing instructions**, so the two don't collide.
 
 **Progress is the main view.** Loop is watched at the level of the team and the project, not the individual chat:
 - **Loop:** every project's progress bar, items finished this week, teams, agents, cost.
