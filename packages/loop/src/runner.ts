@@ -129,7 +129,7 @@ export const Runner = {
       : agent.itemMode === "take"
         ? Store.takeItem(agent)
         : undefined
-    if (item) notes.push(`Work item: ${item.title}.`)
+    if (item) notes.push(`Ticket: ${item.title}.`)
     try {
       const cwd = prepareWorkspace(project, agent)
       if (agent.workspace === "worktree") setCommitAuthor(agent, cwd)
@@ -324,7 +324,7 @@ function writeAgentConfig(agent: Agent, cwd: string) {
       "",
     ].join("\n"),
   )
-  hideFromGit(cwd, ".opencode/agents/loop-*.md")
+  if (existsSync(path.join(agent.repo, ".git"))) hideFromGit(cwd, ".opencode/agents/loop-*.md")
   return id
 }
 
@@ -372,8 +372,10 @@ function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt:
         ? "You are read-only: you can read any file, but you can write only your output file, and you cannot run commands. Don't try to commit; Loop collects your output file after the run."
         : agent.workspace === "worktree"
           ? `It is your own git worktree on branch ${Runner.branch(project, agent)}. Commit your changes there. Never push, and never change other branches.`
-          : "It is the shared repository folder. Other agents may work here too, so keep changes small.",
-      ...(agent.permissions === "readonly" ? [] : [`End every commit message with the trailer line: Loop-Agent: ${Runner.label(agent)}`]),
+          : existsSync(path.join(agent.repo, ".git"))
+            ? "It is the shared repository folder. Other agents may work here too, so keep changes small."
+            : "It is the project's shared folder, which isn't a git repository: other agents work here too, so keep changes small, and don't run git.",
+      ...(agent.permissions === "readonly" || !existsSync(path.join(agent.repo, ".git")) ? [] : [`End every commit message with the trailer line: Loop-Agent: ${Runner.label(agent)}`]),
       `Write or update your output file ${agent.output} (relative to your working folder) on every run. Start it with the heading "# ${Runner.label(agent)}". It replaces your previous report, so keep it complete and current.`,
       "Finish with a short reply. Its first line must be \"Working on: \" followed by the ticket, PR, file or topic you worked on, then say what you did and what you plan next.",
     ].join("\n"),
