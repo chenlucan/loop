@@ -309,8 +309,8 @@ module.exports = plugin.defineWindow((ctx) => {
                     field("What it is", "loop-np-description", projDescription, { multiline: true, placeholder: "A momentum trading strategy for US equities, from research to paper trading" }),
                     ui.col({ gap: 4 }, [
                         ui.text("Folder (a git repository is best)", LABEL),
-                        ui.row({ gap: 6, align: "center" }, [
-                            ui.field({ key: "loop-np-repo", w: 440, editor: projRepo, placeholder: "/path/to/repo" }),
+                        ui.row({ w: "full", gap: 6, align: "center" }, [
+                            ui.field({ key: "loop-np-repo", grow: 1, shrink: true, minW: 0, editor: projRepo, placeholder: "/path/to/folder" }),
                             ui.button({ key: "loop-np-choose", text: "Choose…", size: "small", variant: "outline", onPress: view.Handler(() => task.spawn(async () => {
                                 const dir = await Workspace.PickDirectoryAsync({ title: "Choose the project's folder" }).catch(() => null);
                                 if (dir) projRepo.SetText(dir);
@@ -319,7 +319,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             })) }),
                         ]),
                     ]),
-                    field("Purpose and design files, in the folder (comma separated)", "loop-np-files", projFiles, { placeholder: "docs/vision.md, docs/architecture.md" }),
+                    field("Purpose and design files: files, folders or patterns, comma separated", "loop-np-files", projFiles, { placeholder: "docs/*.md, README.md" }),
                     field("Base branch, for a git repository (empty: its current branch)", "loop-np-base", projBase),
                     selectField(models.length ? "Default model" : "Default model (loading the list…)", "loop-np-model", newProject.model, modelOptionsFor(newProject.model, "OpenCode's default"), view.Handler((event) => {
                         if (newProject.tag === "editing") newProject = { ...newProject, model: event.value ?? "" };
@@ -369,7 +369,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.dialogHeader({ key: "loop-ep-header", title: `Edit ${project.name}`, description: `Folder ${project.repo}. The name and folder can't change: agents' worktrees and branches are named after them.` }),
                 body("loop-ep-body", [
                     field("What it is", "loop-ep-description", editDescription, { multiline: true }),
-                    field("Purpose and design files, in the folder (comma separated)", "loop-ep-files", editFiles),
+                    field("Purpose and design files: files, folders or patterns, comma separated", "loop-ep-files", editFiles, { placeholder: "docs/*.md, README.md" }),
                     project.git ? field("Base branch", "loop-ep-base", editBase) : null,
                     selectField(models.length ? "Default model" : "Default model (loading the list…)", "loop-ep-model", editProject.model, modelOptionsFor(editProject.model, "OpenCode's default"), view.Handler((event) => {
                         if (editProject.tag === "editing") editProject = { ...editProject, model: event.value ?? "" };
@@ -946,7 +946,7 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.col({ gap: 14 }, [
             pageTitle(view, { label: "Projects", go: () => go("projects") }, project.name, project.description || "No description yet.", [
                 button(view, `${project.id}-edit`, "Edit", () => openEditProject(project), "ghost"),
-                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tickets from Loop. The folder, and any branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
+                button(view, `${project.id}-delete`, "Delete", () => askConfirm(`Delete ${project.name}?`, `This stops its agents' runs and deletes its ${plural(project.teams.length, "team")}, ${plural(project.agents.length, "agent")} and all its tickets from Loop. The folder, and any branches and worktrees in it, stay.`, "Delete project", () => send("DELETE", `/api/projects/${project.id}`), () => go("projects")), "ghost"),
                 button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "outline"),
                 button(view, `${project.id}-new-team`, "New team", () => openNewTeam(project.id), "primary"),
             ]),
@@ -1026,7 +1026,7 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.col({ gap: 14 }, [
             pageTitle(view, { label: "Teams", go: () => go("teams") }, teamLabel(team), team.mission || "No mission yet: edit the team to give its agents one.", [
                 button(view, `${team.id}-edit`, "Edit", () => openEditTeam(team), "ghost"),
-                project.teams.length > 1 ? button(view, `${team.id}-delete`, "Delete", () => askConfirm(`Delete team ${team.name}?`, `This deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams")), "ghost") : null,
+                project.teams.length > 1 ? button(view, `${team.id}-delete`, "Delete", () => askConfirm(`Delete team ${team.name}?`, `This stops its agents' runs and deletes its ${plural(agents.length, "agent")}. Its unfinished tickets go back to the project for any team.`, "Delete team", () => send("DELETE", `/api/teams/${team.id}`), () => go("teams")), "ghost") : null,
                 agents.length ? button(view, `${team.id}-pause`, paused ? "Resume team" : "Pause team", () => post(`/api/teams/${team.id}/${paused ? "resume" : "pause"}`), "ghost") : null,
                 button(view, `${team.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id, team.id), "outline"),
                 button(view, `${team.id}-add-agents`, "Add agents", () => openAddAgents(team), "primary"),
@@ -1055,7 +1055,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ? button(view, `${agent.id}:stop`, "Stop", () => post(`/api/agents/${agent.id}/stop`), "danger")
                     : button(view, `${agent.id}:run`, "Run now", () => post(`/api/agents/${agent.id}/run`)),
                 button(view, `${agent.id}:settings`, "Settings", () => openAgentSettings(agent), "ghost"),
-                button(view, `${agent.id}:delete`, "Delete", () => askConfirm(`Delete ${agent.name}?`, "Its ticket goes back to the to-do list. Its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`)), "ghost"),
+                button(view, `${agent.id}:delete`, "Delete", () => askConfirm(`Delete ${agent.name}?`, "This stops its run, if one is in progress. Its ticket goes back to the to-do list; its branch, worktree and OpenCode session stay.", "Delete agent", () => send("DELETE", `/api/agents/${agent.id}`)), "ghost"),
             ]),
         ]);
     }
