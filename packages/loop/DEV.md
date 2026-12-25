@@ -140,6 +140,8 @@ Every 10 minutes the build loop runs one iteration:
 
 ### Phase 2: close the loop (ROADMAP.md, 2026-12-25)
 
+- [ ] Sync edge cases from the review: reconnecting after a disconnect should push Loop's state (and forget issue numbers if the repository changed); a run's report shouldn't overwrite a ticket a person changed during the run.
+
 - [ ] Agents open pull requests: one branch per ticket from the base branch, the agent opens a PR with "Closes #N" through `gh`, the ticket shows its PR; a ticket is done when its PR merges.
 - [ ] Review and merge gate: reviewers review open PRs as GitHub reviews; CI must pass; per-project merge policy (a person approves, the default; or agents merge when CI passes and a reviewer approved).
 - [ ] Budgets and quiet runs: daily budget per team (pause and "Out of budget"); skip a run when the agent has no ticket and nothing changed; pause a provider's agents on credit or rate-limit errors and show it under Needs you.

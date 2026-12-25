@@ -71,9 +71,9 @@ const routes: [string, RegExp, Route][] = [
       ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
     })],
   // Tickets as GitHub issues: where they would go and as whom, and connecting or disconnecting.
-  ["GET", /^\/api\/projects\/([\w]+)\/github$/, ({ params }) => {
+  ["GET", /^\/api\/projects\/([\w]+)\/github$/, async ({ params }) => {
     const project = Store.project(params[0]) ?? notFound()
-    return { remote: GitHub.remote(project.repo), connected: project.github, account: GitHub.account() }
+    return { remote: GitHub.remote(project.repo), connected: project.github, account: await GitHub.account() }
   }],
   ["POST", /^\/api\/projects\/([\w]+)\/github$/, async ({ params, body }) => {
     const project = Store.project(params[0]) ?? notFound()
@@ -232,7 +232,10 @@ const str = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 
 // Accepts an array, or a string with one entry per line (entries may contain commas).
 const lines = (value: unknown) =>
-  (Array.isArray(value) ? value.map((v) => (typeof v === "string" ? v : String((v as { title?: unknown })?.title ?? ""))) : str(value).split("\n")).map((line) => line.trim()).filter(Boolean)
+  (Array.isArray(value) ? value.map((v) => (typeof v === "string" ? v : ticketLine(v as { title?: unknown; detail?: unknown }))) : str(value).split("\n")).map((line) => line.trim()).filter(Boolean)
+
+// A ticket given as `{ title, detail }` becomes the "title :: detail" line Loop.addItems reads.
+const ticketLine = (v: { title?: unknown; detail?: unknown }) => (v?.detail ? `${v.title ?? ""} :: ${String(v.detail).replace(/\n/g, " ")}` : String(v?.title ?? ""))
 
 // Accepts an array or a comma/newline separated string.
 const list = (value: unknown) =>

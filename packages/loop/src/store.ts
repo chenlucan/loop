@@ -547,8 +547,9 @@ export const Store = {
   takeItem: (agent: Agent) => {
     const mine = db.prepare("SELECT * FROM item WHERE agent_id = ? AND status = 'doing' ORDER BY updated_at LIMIT 1").get(agent.id)
     if (mine) return toItem(mine)
+    // An in-progress ticket nobody holds (imported from GitHub with loop:doing) can be taken like a to-do.
     const next = db
-      .prepare("SELECT * FROM item WHERE project_id = ? AND status = 'todo' AND (team_id = '' OR team_id = ?) ORDER BY team_id = '' , priority, created_at LIMIT 1")
+      .prepare("SELECT * FROM item WHERE project_id = ? AND (status = 'todo' OR (status = 'doing' AND agent_id = '')) AND (team_id = '' OR team_id = ?) ORDER BY team_id = '' , priority, created_at LIMIT 1")
       .get(agent.projectId, agent.teamId)
     if (!next) return undefined
     return Store.updateItem(String(next.id), { status: "doing", agentId: agent.id }, agent.id)
