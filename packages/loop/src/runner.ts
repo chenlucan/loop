@@ -4,6 +4,7 @@ import path from "node:path"
 import { createInterface } from "node:readline"
 import { home, Store, type Agent, type Item, type ItemStatus, type Project } from "./store.ts"
 import { Roles } from "./roles.ts"
+import { Delivery } from "./delivery.ts"
 
 const opencode = process.env.LOOP_OPENCODE ?? "opencode"
 const timeoutMs = Number(process.env.LOOP_RUN_TIMEOUT_MIN ?? 30) * 60_000
@@ -86,9 +87,10 @@ export const Runner = {
   // Reads the ticket lines of a finished run's reply: "Ticket: done|blocked|in progress — note" for the ticket the run
   // worked on, and up to five "New ticket: title :: detail" proposals, added to the agent's team. "Task" and "Item"
   // (earlier wordings) are accepted too.
-  applyReport(agent: Agent, item: Item | undefined, reply: string) {
+  // `override` replaces what the report says about the ticket, such as "in review" once its pull request is open.
+  applyReport(agent: Agent, item: Item | undefined, reply: string, override: Partial<Item> = {}) {
     const report = Runner.readReport(reply)
-    if (item && report.status) Store.updateItem(item.id, { status: report.status, result: report.note, ...(report.status === "doing" ? { agentId: agent.id } : {}) }, agent.id)
+    if (item && report.status) Store.updateItem(item.id, { status: report.status, result: report.note, ...(report.status === "doing" ? { agentId: agent.id } : {}), ...override }, agent.id)
     const titles = new Set(Store.items(agent.projectId).filter((i) => i.status !== "done").map((i) => i.title.toLowerCase()))
     for (const proposal of report.proposals.filter((p) => !titles.has(p.title.toLowerCase())).slice(0, 5))
       Store.createItem({ projectId: agent.projectId, teamId: agent.teamId, createdBy: agent.id, ...proposal })
@@ -143,11 +145,17 @@ export const Runner = {
         ? Store.takeItem(agent)
         : undefined
     if (item) notes.push(`Ticket: ${item.title}.`)
+    let delivery: { branch: string; base: string } | undefined
+    let cwd = ""
     try {
-      const cwd = prepareWorkspace(project, agent)
+      cwd = prepareWorkspace(project, agent)
       if (agent.workspace === "worktree") setCommitAuthor(agent, cwd)
       mkdirSync(Runner.sharedOutputs(project), { recursive: true })
       const opencodeAgent = writeAgentConfig(agent, cwd)
+      if (!options.message && Delivery.applies(project, agent, item)) {
+        delivery = Delivery.prepare(project, agent, cwd, item)
+        notes.push(`On branch ${delivery.branch}, from ${delivery.base} on GitHub.`)
+      }
       // A failed sync doesn't stop the run: the agent works on its branch as it was and is told why.
       if (agent.workspace === "worktree" && agent.syncBeforeRun) {
         try {
@@ -171,7 +179,7 @@ export const Runner = {
             `Loop: ${project.name}/${agent.name}`,
             ...(model ? ["--model", model] : []),
             ...(opencodeAgent ? ["--agent", opencodeAgent] : []),
-            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes, item),
+            options.message ? buildChatPrompt(project, agent, cwd, options.message) : buildPrompt(project, agent, cwd, previous?.startedAt, notes, item, delivery?.branch),
           ],
           { cwd, stdio: ["ignore", "pipe", "pipe"] },
         )
@@ -224,10 +232,24 @@ export const Runner = {
     const finished = Store.run(run.id)
     if (!finished || !Store.agent(agent.id))
       return { ...run, status: "stopped" as const, finishedAt: Date.now(), cost: result.cost, tokensIn: result.tokensIn, tokensOut: result.tokensOut, reply: "", error: "", notes: "Agent deleted during the run." }
-    if (finished.status === "done") Runner.applyReport(agent, item, finished.reply)
+    if (finished.status === "done") Runner.applyReport(agent, item, finished.reply, await deliver(project, agent, cwd, item, delivery, finished.reply))
     if (changed && finished.status === "done") outputChanged.forEach((listener) => listener(agent))
     return finished
   },
+}
+
+// A ticket reported done on its own branch ships as a pull request: the ticket goes to review with the PR, or is
+// blocked with the reason when pushing or opening it fails. A branch with nothing to review stays plain done.
+async function deliver(project: Project, agent: Agent, cwd: string, item: Item | undefined, delivery: { branch: string; base: string } | undefined, reply: string): Promise<Partial<Item>> {
+  const report = Runner.readReport(reply)
+  if (!item || !delivery || report.status !== "done") return {}
+  try {
+    const opened = await Delivery.publish(project, agent, cwd, item, delivery, report.note)
+    if (!opened) return {}
+    return { status: "review", agentId: agent.id, pr: opened.pr, prUrl: opened.url, result: `Pull request #${opened.pr}${report.note ? `: ${report.note}` : ""}` }
+  } catch (error) {
+    return { status: "blocked", agentId: agent.id, result: `Couldn't open the pull request: ${error instanceof Error ? error.message : error}` }
+  }
 }
 
 // Commits made in the agent's own worktree carry its name and ID as author, so `git log --author='#5f61aa'` finds
@@ -365,7 +387,7 @@ function buildChatPrompt(project: Project, agent: Agent, cwd: string, message: s
   ].join("\n\n")
 }
 
-function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[], item: Item | undefined) {
+function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt: number | undefined, notes: string[], item: Item | undefined, ticketBranch?: string) {
   const absolute = (file: string) => path.resolve(project.repo, file)
   const since = lastStartedAt ? `Your previous run started ${Math.round((Date.now() - lastStartedAt) / 60_000)} minutes ago.` : "This is your first run."
   const schedule = agent.intervalMinutes > 0 ? `You run every ${agent.intervalMinutes} minutes.` : "You run when started by hand."
@@ -387,7 +409,9 @@ function buildPrompt(project: Project, agent: Agent, cwd: string, lastStartedAt:
       agent.permissions === "readonly"
         ? "You are read-only: you can read any file, but you can write only your output file, and you cannot run commands. Don't try to commit; Loop collects your output file after the run."
         : agent.workspace === "worktree"
-          ? `It is your own git worktree on branch ${Runner.branch(project, agent)}. Commit your changes there. Never push, and never change other branches.`
+          ? ticketBranch
+            ? `It is your own git worktree, on branch ${ticketBranch}, made for your ticket. Commit your changes there, focused on the ticket. Never push and never switch branches: when you report the ticket done, Loop pushes this branch and opens a pull request that closes the ticket, and it is merged after review.`
+            : `It is your own git worktree on branch ${Runner.branch(project, agent)}. Commit your changes there. Never push, and never change other branches.`
           : existsSync(path.join(agent.repo, ".git"))
             ? "It is the shared repository folder. Other agents may work here too, so keep changes small."
             : "It is the project's shared folder, which isn't a git repository: other agents work here too, so keep changes small, and don't run git.",
