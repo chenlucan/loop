@@ -232,14 +232,31 @@ module.exports = plugin.defineWindow((ctx) => {
     const roleDescription = (name) => (name === CUSTOM ? "Any role name; its role file starts from a generic template." : (roles.find((r) => r.role === name) || { description: "" }).description);
     const roleEvery = (name) => (roles.find((r) => r.role === name) || { every: 60 }).every;
 
-    function modelOptionsFor(current, emptyLabel) {
-        return [{ value: "", label: emptyLabel || "Project default" }, ...[...new Set([current, ...models].filter(Boolean))].map((m) => ({ value: m, label: m }))];
-    }
 
     // ---- Dialogs. Each is one explicit state: closed → editing → submitting → (closed | editing with an error).
     // Dialogs render directly, not through `view.Memo`: a memoized dialog doesn't move the keyboard focus to the field
     // that is clicked, so its fields can't be typed in. ----
     const field = (label, key, editor, extra) => ui.col({ gap: 4 }, [ui.text(label, LABEL), ui.field({ key, w: "full", editor, ...(extra || {}) })]);
+    // A model list can hold hundreds of models, so a search box narrows the dropdown: every word must appear.
+    const modelSearch = ctx.CreateEditor("");
+    let modelSearchFor = "";
+    function modelField(label, key, value, emptyLabel, onChange) {
+        if (modelSearchFor !== key) {
+            modelSearchFor = key;
+            modelSearch.SetText("");
+        }
+        const words = modelSearch.Text().trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = models.filter((m) => words.every((w) => m.toLowerCase().includes(w)));
+        const options = [{ value: "", label: emptyLabel }, ...[...new Set([value, ...matches.slice(0, 80)].filter(Boolean))].map((m) => ({ value: m, label: m }))];
+        const hint = !models.length ? " (loading the list…)" : words.length ? ` (${matches.length} of ${models.length} match${matches.length > 80 ? ", first 80 shown" : ""})` : ` (${models.length})`;
+        return ui.col({ gap: 4 }, [
+            ui.text(label + hint, LABEL),
+            ui.row({ gap: 8, align: "center", w: "full" }, [
+                ui.field({ key: `${key}-search`, w: 220, editor: modelSearch, placeholder: "Search models, e.g. claude opus" }),
+                ui.select({ key, value, options, onChange, grow: 1, shrink: true, minW: 0 }),
+            ]),
+        ]);
+    }
     const selectField = (label, key, value, options, onChange) => ui.col({ gap: 4 }, [ui.text(label, LABEL), ui.select({ key, value, options, onChange })]);
     const errorText = (message) => (message ? ui.text(message, { size: 12, color: "status-danger", wrap: true }) : null);
     const footer = (view, prefix, busy, verb, busyVerb, onSubmit) =>
@@ -312,7 +329,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ]),
                     field("Purpose and design files: files, folders or patterns, comma separated", "loop-np-files", projFiles, { placeholder: "docs/*.md, README.md" }),
                     field("Base branch, for a git repository (empty: its current branch)", "loop-np-base", projBase),
-                    selectField(models.length ? "Default model" : "Default model (loading the list…)", "loop-np-model", newProject.model, modelOptionsFor(newProject.model, "OpenCode's default"), view.Handler((event) => {
+                    modelField("Default model", "loop-np-model", newProject.model, "OpenCode's default", view.Handler((event) => {
                         if (newProject.tag === "editing") newProject = { ...newProject, model: event.value ?? "" };
                         changed.Fire();
                     })),
@@ -362,7 +379,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     field("What it is", "loop-ep-description", editDescription, { multiline: true }),
                     field("Purpose and design files: files, folders or patterns, comma separated", "loop-ep-files", editFiles, { placeholder: "docs/*.md, README.md" }),
                     project.git ? field("Base branch", "loop-ep-base", editBase) : null,
-                    selectField(models.length ? "Default model" : "Default model (loading the list…)", "loop-ep-model", editProject.model, modelOptionsFor(editProject.model, "OpenCode's default"), view.Handler((event) => {
+                    modelField("Default model", "loop-ep-model", editProject.model, "OpenCode's default", view.Handler((event) => {
                         if (editProject.tag === "editing") editProject = { ...editProject, model: event.value ?? "" };
                         changed.Fire();
                     })),
@@ -474,7 +491,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     field("Team name", "loop-nt-name", teamName, { placeholder: "research" }),
                     field("Mission", "loop-nt-mission", teamMission, { placeholder: "What this team is for, in a sentence" }),
                     memberRows(view),
-                    selectField(models.length ? "Model" : "Model (loading the list…)", "loop-nt-model", newTeam.model, modelOptionsFor(newTeam.model), view.Handler((event) => {
+                    modelField("Model", "loop-nt-model", newTeam.model, "Project default", view.Handler((event) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, model: event.value ?? "" };
                         changed.Fire();
                     })),
@@ -602,7 +619,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.col({ w: 120, gap: 4 }, [ui.text("How many", LABEL), ui.field({ key: "loop-add-count", w: "full", editor: count })]),
                         ui.col({ w: 200, gap: 4 }, [ui.text("Run every (minutes)", LABEL), ui.field({ key: "loop-add-every", w: "full", editor: every, placeholder: "0 = by hand" })]),
                     ]),
-                    selectField(models.length ? "Model" : "Model (loading the list…)", "loop-add-model", addAgents.model, modelOptionsFor(addAgents.model), view.Handler((event) => {
+                    modelField("Model", "loop-add-model", addAgents.model, "Project default", view.Handler((event) => {
                         if (addAgents.tag === "editing") addAgents = { ...addAgents, model: event.value ?? "" };
                         changed.Fire();
                     })),
@@ -674,7 +691,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         if (editAgent.tag === "editing") editAgent = { ...editAgent, teamId: event.value ?? editAgent.teamId };
                         changed.Fire();
                     })) : null,
-                    selectField(models.length ? "Model" : "Model (loading the list…)", "loop-settings-model", editAgent.model, modelOptionsFor(editAgent.model), view.Handler((event) => {
+                    modelField("Model", "loop-settings-model", editAgent.model, "Project default", view.Handler((event) => {
                         if (editAgent.tag === "editing") editAgent = { ...editAgent, model: event.value ?? "" };
                         changed.Fire();
                     })),
