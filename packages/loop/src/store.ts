@@ -13,6 +13,8 @@ export type Project = {
   name: string
   // What the project is, in a sentence or two, shown wherever the project is.
   description: string
+  // "owner/repo" when the project's tickets are GitHub issues there, else "".
+  github: string
   repo: string
   baseBranch: string
   contextFiles: string[]
@@ -72,6 +74,9 @@ export type Item = {
   createdAt: number
   updatedAt: number
   finishedAt: number | null
+  // The GitHub issue this ticket is, when its project is connected (0 until it has one).
+  issue: number
+  url: string
 }
 
 export type ItemEvent = { itemId: string; at: number; agentId: string; status: ItemStatus; note: string }
@@ -147,6 +152,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS item_event (
   agent_id TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL
 )`)
 db.exec("CREATE INDEX IF NOT EXISTS item_event_feed ON item_event (project_id, at DESC)")
+if (!columns("project").includes("github")) db.exec("ALTER TABLE project ADD COLUMN github TEXT NOT NULL DEFAULT ''")
+if (!columns("item").includes("issue")) db.exec("ALTER TABLE item ADD COLUMN issue INTEGER NOT NULL DEFAULT 0")
+if (!columns("item").includes("url")) db.exec("ALTER TABLE item ADD COLUMN url TEXT NOT NULL DEFAULT ''")
 if (!columns("project").includes("description")) db.exec("ALTER TABLE project ADD COLUMN description TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("team_id")) db.exec("ALTER TABLE agent ADD COLUMN team_id TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("item_mode")) db.exec("ALTER TABLE agent ADD COLUMN item_mode TEXT NOT NULL DEFAULT ''")
@@ -157,6 +165,7 @@ const toProject = (r: Row): Project => ({
   id: String(r.id),
   name: String(r.name),
   description: String(r.description ?? ""),
+  github: String(r.github ?? ""),
   repo: String(r.repo),
   baseBranch: String(r.base_branch),
   contextFiles: JSON.parse(String(r.context_files)),
@@ -204,6 +213,8 @@ const toItem = (r: Row): Item => ({
   createdAt: Number(r.created_at),
   updatedAt: Number(r.updated_at),
   finishedAt: r.finished_at === null ? null : Number(r.finished_at),
+  issue: Number(r.issue ?? 0),
+  url: String(r.url ?? ""),
 })
 
 const toRun = (r: Row): Run => ({
@@ -229,7 +240,13 @@ export type Claim = { projectId: string; key: string; agentId: string; task: str
 // A claim older than this no longer blocks anyone: its agent likely moved on without saying so.
 const CLAIM_TTL_MS = 24 * 60 * 60_000
 
+// Who changed a ticket: "loop" for Loop and its agents, "github" for the GitHub sync (so it isn't sent back).
+export type ItemChange = { kind: "created" | "updated" | "deleted"; item: Item; before?: Item; by: string; source: "loop" | "github" }
+const itemListeners: ((change: ItemChange) => void)[] = []
+
 export const Store = {
+  onItemChange: (listener: (change: ItemChange) => void) => itemListeners.push(listener),
+
   claims: (projectId: string): Claim[] =>
     db
       .prepare("SELECT * FROM claim WHERE project_id = ? AND created_at > ? ORDER BY created_at")
@@ -298,11 +315,12 @@ export const Store = {
   createProject: (input: Omit<Project, "id" | "createdAt">) => {
     const project = { ...input, id: newId(), createdAt: Date.now() }
     db.prepare(
-      "INSERT INTO project (id, name, description, repo, base_branch, context_files, roles_dir, default_model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO project (id, name, description, github, repo, base_branch, context_files, roles_dir, default_model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       project.id,
       project.name,
       project.description,
+      project.github,
       project.repo,
       project.baseBranch,
       JSON.stringify(project.contextFiles),
@@ -319,10 +337,11 @@ export const Store = {
     if (!current) return undefined
     const next = { ...current, ...patch }
     db.prepare(
-      "UPDATE project SET name = ?, description = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
+      "UPDATE project SET name = ?, description = ?, github = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
     ).run(
       next.name,
       next.description,
+      next.github,
       next.repo,
       next.baseBranch,
       JSON.stringify(next.contextFiles),
@@ -478,24 +497,25 @@ export const Store = {
     return row ? toItem(row) : undefined
   },
 
-  createItem: (input: Pick<Item, "projectId" | "title"> & Partial<Pick<Item, "teamId" | "detail" | "createdBy" | "priority">>) => {
+  createItem: (input: Pick<Item, "projectId" | "title"> & Partial<Pick<Item, "teamId" | "detail" | "createdBy" | "priority" | "status" | "issue" | "url">>, source: "loop" | "github" = "loop") => {
     const now = Date.now()
     const last = db.prepare("SELECT max(priority) AS p FROM item WHERE project_id = ?").get(input.projectId)?.p
     const item: Item = {
       id: newId(), projectId: input.projectId, teamId: input.teamId ?? "", title: input.title, detail: input.detail ?? "",
-      status: "todo", agentId: "", createdBy: input.createdBy ?? "user", result: "",
+      status: input.status ?? "todo", agentId: "", createdBy: input.createdBy ?? "user", result: "",
       priority: input.priority ?? (last === null || last === undefined ? 0 : Number(last) + 1),
-      createdAt: now, updatedAt: now, finishedAt: null,
+      createdAt: now, updatedAt: now, finishedAt: input.status === "done" ? now : null, issue: input.issue ?? 0, url: input.url ?? "",
     }
     db.prepare(
-      "INSERT INTO item (id, project_id, team_id, title, detail, status, agent_id, created_by, result, priority, created_at, updated_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-    ).run(item.id, item.projectId, item.teamId, item.title, item.detail, item.status, item.agentId, item.createdBy, item.result, item.priority, now, now)
+      "INSERT INTO item (id, project_id, team_id, title, detail, status, agent_id, created_by, result, priority, created_at, updated_at, finished_at, issue, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(item.id, item.projectId, item.teamId, item.title, item.detail, item.status, item.agentId, item.createdBy, item.result, item.priority, now, now, item.finishedAt, item.issue, item.url)
     db.prepare("INSERT INTO item_event (item_id, project_id, at, agent_id, status, note) VALUES (?, ?, ?, ?, 'todo', 'added')").run(item.id, item.projectId, now, item.createdBy)
+    for (const listener of itemListeners) listener({ kind: "created", item, by: item.createdBy, source })
     return item
   },
 
   // Changes an item and records what happened in its history. Moving to "todo" unassigns it.
-  updateItem: (id: string, patch: Partial<Pick<Item, "title" | "detail" | "teamId" | "status" | "agentId" | "result" | "priority">>, by = "user") => {
+  updateItem: (id: string, patch: Partial<Pick<Item, "title" | "detail" | "teamId" | "status" | "agentId" | "result" | "priority" | "issue" | "url">>, by = "user", source: "loop" | "github" = "loop") => {
     const current = Store.item(id)
     if (!current) return undefined
     // Fields a caller passes as undefined keep their current value.
@@ -503,14 +523,24 @@ export const Store = {
     const next = { ...current, ...given, updatedAt: Date.now() }
     if (next.status === "todo") next.agentId = ""
     next.finishedAt = next.status === "done" ? (current.finishedAt ?? next.updatedAt) : null
-    db.prepare("UPDATE item SET title = ?, detail = ?, team_id = ?, status = ?, agent_id = ?, result = ?, priority = ?, updated_at = ?, finished_at = ? WHERE id = ?")
-      .run(next.title, next.detail, next.teamId, next.status, next.agentId, next.result, next.priority, next.updatedAt, next.finishedAt, id)
+    db.prepare("UPDATE item SET title = ?, detail = ?, team_id = ?, status = ?, agent_id = ?, result = ?, priority = ?, updated_at = ?, finished_at = ?, issue = ?, url = ? WHERE id = ?")
+      .run(next.title, next.detail, next.teamId, next.status, next.agentId, next.result, next.priority, next.updatedAt, next.finishedAt, next.issue, next.url, id)
     if (given.status !== undefined && (given.status !== current.status || given.result))
       db.prepare("INSERT INTO item_event (item_id, project_id, at, agent_id, status, note) VALUES (?, ?, ?, ?, ?, ?)").run(id, next.projectId, next.updatedAt, by, next.status, patch.result ?? "")
+    for (const listener of itemListeners) listener({ kind: "updated", item: next, before: current, by, source })
     return next
   },
 
-  deleteItem: (id: string) => db.prepare("DELETE FROM item WHERE id = ?").run(id),
+  deleteItem: (id: string, source: "loop" | "github" = "loop") => {
+    const item = Store.item(id)
+    db.prepare("DELETE FROM item WHERE id = ?").run(id)
+    if (item) for (const listener of itemListeners) listener({ kind: "deleted", item, by: "user", source })
+  },
+
+  itemByIssue: (projectId: string, issue: number) => {
+    const row = db.prepare("SELECT * FROM item WHERE project_id = ? AND issue = ?").get(projectId, issue)
+    return row ? toItem(row) : undefined
+  },
 
   // The item an agent works on this run: the one it already has in progress, else the first open item for its
   // team (or for any team), which becomes its. Synchronous, so two agents starting together get different items.

@@ -1,0 +1,184 @@
+import { execFile, execFileSync } from "node:child_process"
+import { Store, type Item, type ItemChange, type Project } from "./store.ts"
+
+// Tickets as GitHub issues. A connected project's tickets are the issues labeled `loop` in its repository:
+//   open → to do, label `loop:doing` → in progress, `loop:blocked` → blocked, closed → done, `team:<name>` → team.
+// GitHub is read every minute; changes made in Loop (by people or agents) are sent at once, one at a time per
+// project. Everything goes through the `gh` CLI, so it acts as the account `gh` is signed in with.
+const gh = process.env.LOOP_GH ?? "gh"
+const SYNC_MS = 60_000
+const LABELS = [
+  { name: "loop", color: "5319e7", description: "A ticket for Loop's agents" },
+  { name: "loop:doing", color: "fbca04", description: "A Loop agent is working on it" },
+  { name: "loop:blocked", color: "d73a4a", description: "A Loop agent is blocked on it" },
+]
+
+export const GitHub = {
+  // The GitHub repository of a folder's `origin` remote (or its first GitHub remote), as "owner/repo".
+  remote(folder: string) {
+    try {
+      const remotes = execFileSync("git", ["-C", folder, "remote", "-v"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      const lines = remotes.split("\n").filter((line) => /github\.com[:/]/.test(line))
+      const line = lines.find((l) => l.startsWith("origin")) ?? lines[0]
+      return line?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\s/)?.[1] ?? ""
+    } catch {
+      return ""
+    }
+  },
+
+  // The GitHub login `gh` acts as, or "" when it isn't signed in.
+  account() {
+    try {
+      return execFileSync(gh, ["api", "user", "-q", ".login"], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] }).trim()
+    } catch {
+      return ""
+    }
+  },
+
+  // Connects a project's tickets to its repository's issues: creates the labels, imports labeled issues and sends the
+  // tickets Loop already has.
+  async connect(project: Project) {
+    const repo = GitHub.remote(project.repo)
+    if (!repo) throw new Error("This project's folder has no GitHub remote")
+    for (const label of LABELS) await run(["label", "create", label.name, "--color", label.color, "--description", label.description, "--force", "-R", repo])
+    for (const team of Store.teams(project.id)) await run(["label", "create", teamLabel(team.name), "--color", "0e8a16", "--force", "-R", repo])
+    const connected = Store.updateProject(project.id, { github: repo })!
+    await GitHub.pull(connected)
+    // Tickets Loop had before connecting: each becomes an issue in the state it's in.
+    for (const item of Store.items(project.id).filter((i) => !i.issue)) {
+      const issue = await push({ kind: "created", item, by: item.createdBy, source: "loop" })
+      if (issue && item.status !== "todo") await sendStatus(connected.github, issue, "todo", item.status, item.result, agentName(item.agentId || item.createdBy))
+    }
+    return { repo, account: GitHub.account() }
+  },
+
+  disconnect: (project: Project) => Store.updateProject(project.id, { github: "" }),
+
+  // Reads the project's `loop` issues and brings Loop's tickets in line: new issues become tickets, edits and state
+  // changes made on GitHub win.
+  async pull(project: Project) {
+    const out = await run(["issue", "list", "-R", project.github, "--label", "loop", "--state", "all", "--limit", "500", "--json", "number,title,body,state,labels,url"])
+    const issues = JSON.parse(out || "[]") as { number: number; title: string; body: string; state: string; labels: { name: string }[]; url: string }[]
+    const teams = Store.teams(project.id)
+    for (const issue of issues) {
+      const labels = issue.labels.map((l) => l.name)
+      const status = issue.state.toUpperCase() === "CLOSED" ? "done" : labels.includes("loop:blocked") ? "blocked" : labels.includes("loop:doing") ? "doing" : "todo"
+      const team = teams.find((t) => labels.includes(teamLabel(t.name)))
+      const detail = stripFooter(issue.body ?? "")
+      const item = Store.itemByIssue(project.id, issue.number)
+      if (!item) {
+        Store.createItem({ projectId: project.id, title: issue.title, detail, status, teamId: team?.id ?? "", createdBy: "github", issue: issue.number, url: issue.url }, "github")
+        continue
+      }
+      const patch = {
+        ...(item.title !== issue.title ? { title: issue.title } : {}),
+        ...(item.detail !== detail ? { detail } : {}),
+        ...(item.status !== status ? { status } : {}),
+        ...(team && item.teamId !== team.id ? { teamId: team.id } : {}),
+        ...(item.url !== issue.url ? { url: issue.url } : {}),
+      } as Partial<Item>
+      if (Object.keys(patch).length) Store.updateItem(item.id, patch, "github", "github")
+    }
+  },
+
+  // Starts the minute-by-minute sync and sends Loop's ticket changes to GitHub.
+  start() {
+    Store.onItemChange((change) => {
+      if (change.source === "github") return
+      const project = Store.project(change.item.projectId)
+      if (project?.github) queue(project.id, () => push(change))
+    })
+    const tick = () =>
+      setTimeout(async () => {
+        for (const project of Store.projects().filter((p) => p.github)) await queue(project.id, () => GitHub.pull(project)).catch(() => {})
+        tick()
+      }, SYNC_MS).unref()
+    tick()
+  },
+}
+
+// One chain of GitHub calls per project, so a ticket's create and its first status change arrive in order.
+const chains = new Map<string, Promise<unknown>>()
+function queue(projectId: string, work: () => Promise<unknown>) {
+  const next = (chains.get(projectId) ?? Promise.resolve()).then(work, work).catch((error) => console.error(`GitHub: ${error instanceof Error ? error.message : error}`))
+  chains.set(projectId, next)
+  return next
+}
+
+// Sends one Loop ticket change to GitHub.
+async function push(change: ItemChange) {
+  const project = Store.project(change.item.projectId)
+  if (!project?.github) return
+  const repo = project.github
+  const item = Store.item(change.item.id) ?? change.item
+  const who = agentName(change.by)
+  if (change.kind === "created" && !item.issue) {
+    const team = Store.team(item.teamId)
+    const url = (await run(["issue", "create", "-R", repo, "--title", item.title, "--body", withFooter(item.detail, who), "--label", ["loop", ...(team ? [teamLabel(team.name)] : [])].join(",")])).trim()
+    const issue = Number(url.match(/\/issues\/(\d+)/)?.[1] ?? 0)
+    if (issue && Store.item(item.id)) Store.updateItem(item.id, { issue, url }, change.by, "github")
+    return issue
+  }
+  if (!item.issue) return
+  if (change.kind === "deleted") {
+    await run(["issue", "close", String(item.issue), "-R", repo, "--reason", "not planned", "--comment", "Removed from Loop."])
+    return
+  }
+  const before = change.before
+  if (!before) return
+  if (before.title !== item.title || before.detail !== item.detail) await run(["issue", "edit", String(item.issue), "-R", repo, "--title", item.title, "--body", withFooter(item.detail, "")])
+  if (before.teamId !== item.teamId) {
+    const add = Store.team(item.teamId)
+    const remove = Store.team(before.teamId)
+    await run(["issue", "edit", String(item.issue), "-R", repo, ...(add ? ["--add-label", teamLabel(add.name)] : []), ...(remove ? ["--remove-label", teamLabel(remove.name)] : [])])
+  }
+  if (before.status !== item.status || (item.result && before.result !== item.result)) await sendStatus(repo, item.issue, before.status, item.status, item.result, who)
+}
+
+async function sendStatus(repo: string, issue: number, from: string, to: string, note: string, who: string) {
+  const n = String(issue)
+  const say = (text: string) => run(["issue", "comment", n, "-R", repo, "--body", text])
+  if (to === "done") {
+    await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked"])
+    await run(["issue", "close", n, "-R", repo, "--comment", `${who}: done${note ? ` — ${note}` : ""}`])
+    return
+  }
+  if (from === "done") await run(["issue", "reopen", n, "-R", repo])
+  if (to === "doing") {
+    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:doing", "--remove-label", "loop:blocked"])
+    await say(from === "doing" ? `${who}: in progress${note ? ` — ${note}` : ""}` : `${who} started this.${note ? ` ${note}` : ""}`)
+  }
+  if (to === "blocked") {
+    await run(["issue", "edit", n, "-R", repo, "--add-label", "loop:blocked", "--remove-label", "loop:doing"])
+    await say(`${who}: blocked${note ? ` — ${note}` : ""}`)
+  }
+  if (to === "todo") {
+    await run(["issue", "edit", n, "-R", repo, "--remove-label", "loop:doing,loop:blocked"])
+    if (from !== "todo") await say(`${who} moved this back to the to-do list.`)
+  }
+}
+
+const teamLabel = (name: string) => `team:${name.toLowerCase().replace(/\s+/g, "-")}`
+const FOOTER = "\n\n<!-- loop -->"
+
+function withFooter(detail: string, who: string) {
+  return `${detail}${who && who !== "you" ? `\n\nFiled by ${who} in Loop.` : ""}${FOOTER}`
+}
+
+function stripFooter(body: string) {
+  return body.replace(/\n*Filed by [^\n]* in Loop\.\s*/g, "").replace(/\n*<!-- loop -->\s*$/, "").trim()
+}
+
+function agentName(id: string) {
+  if (id === "user" || id === "github") return "you"
+  const agent = Store.agent(id)
+  return agent ? `${agent.name} #${agent.id.slice(0, 6)}` : "a Loop agent"
+}
+
+function run(args: string[]) {
+  return new Promise<string>((resolve, reject) =>
+    execFile(gh, args, { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
+      error ? reject(new Error(`gh ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n")[0]}`)) : resolve(stdout),
+    ),
+  )
+}
