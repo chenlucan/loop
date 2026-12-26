@@ -1,6 +1,7 @@
 import { Store } from "./store.ts"
 import { Runner, outputChanged, running } from "./runner.ts"
 import type { Agent } from "./store.ts"
+import { Budget } from "./budget.ts"
 
 const concurrency = Number(process.env.LOOP_CONCURRENCY ?? 4)
 const tickMs = 15_000
@@ -9,6 +10,9 @@ const cooldownMs = Number(process.env.LOOP_TRIGGER_COOLDOWN_MIN ?? 5) * 60_000
 
 // Agents waiting to run because an agent they follow published new output: agent ID → who triggered it.
 const pending = new Map<string, string>()
+
+// Due agents the scheduler didn't start, and why (Budget.hold): agent ID → reason. Shown on their cards.
+const held = new Map<string, NonNullable<ReturnType<typeof Budget.hold>>>()
 
 function queueFollowers(source: Agent) {
   Store.agents(source.projectId)
@@ -25,6 +29,8 @@ export const Scheduler = {
   setEnabled: (on: boolean) => Store.setSetting("scheduler", on ? "on" : "off"),
 
   pending: () => new Map(pending),
+
+  held: (agentId: string) => held.get(agentId),
 
   start() {
     Store.failOrphanedRuns()
@@ -49,7 +55,19 @@ export const Scheduler = {
         .filter((entry) => now - (Store.lastRun(entry.agent.id)?.startedAt ?? 0) >= cooldownMs)
         .filter((entry) => !due.some((item) => item.agent.id === entry.agent!.id))
         .map((entry) => ({ agent: entry.agent, dueAt: 0, reason: `Triggered by new output from ${entry.source}.` }))
-      const queue = [...triggered, ...due].sort((a, b) => a.dueAt - b.dueAt)
+      // A hold lasts while the agent stays due: one that ran meanwhile (Run now) or stopped being due loses it.
+      const candidates = new Set([...triggered, ...due].map((entry) => entry.agent.id))
+      for (const id of held.keys()) if (!candidates.has(id)) held.delete(id)
+      const promised = new Set<string>()
+      const queue = [...triggered, ...due]
+        .filter((entry) => {
+          const project = Store.project(entry.agent.projectId)
+          const hold = project && Budget.hold(project, entry.agent, entry.reason !== undefined, promised)
+          if (hold) held.set(entry.agent.id, hold)
+          else held.delete(entry.agent.id)
+          return !hold
+        })
+        .sort((a, b) => a.dueAt - b.dueAt)
       queue.slice(0, Math.max(0, concurrency - running.size)).forEach((entry) => {
         // Any run reads the latest outputs, so it also answers a pending trigger.
         pending.delete(entry.agent.id)

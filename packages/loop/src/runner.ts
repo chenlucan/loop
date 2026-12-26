@@ -6,6 +6,7 @@ import { home, Store, type Agent, type Item, type ItemStatus, type Project } fro
 import { Roles } from "./roles.ts"
 import { Delivery } from "./delivery.ts"
 import { Review } from "./review.ts"
+import { Budget } from "./budget.ts"
 
 const opencode = process.env.LOOP_OPENCODE ?? "opencode"
 const timeoutMs = Number(process.env.LOOP_RUN_TIMEOUT_MIN ?? 30) * 60_000
@@ -134,7 +135,7 @@ export const Runner = {
     const previous = Store.lastRun(agent.id)
     // An agent with no model of its own uses the project's default; with neither, OpenCode picks.
     const model = agent.model || project.defaultModel
-    const run = Store.startRun(agent.id, model)
+    const run = Store.startRun(agent.id, model, Budget.mark(project, agent))
     const log = createWriteStream(path.join(home, "runs", `${run.id}.jsonl`))
     const result = { texts: [] as string[], cost: 0, tokensIn: 0, tokensOut: 0, errors: [] as string[] }
     let changed = false
@@ -240,7 +241,8 @@ export const Runner = {
     // The agent was deleted during the run (which deleting stops): there's nothing left to record.
     const finished = Store.run(run.id)
     if (!finished || !Store.agent(agent.id))
-      return { ...run, status: "stopped" as const, finishedAt: Date.now(), cost: result.cost, tokensIn: result.tokensIn, tokensOut: result.tokensOut, reply: "", error: "", notes: "Agent deleted during the run." }
+      return { ...run, status: "stopped" as const, finishedAt: Date.now(), cost: result.cost, tokensIn: result.tokensIn, tokensOut: result.tokensOut, reply: "", error: "", notes: "Agent deleted during the run.", mark: "" }
+    Budget.noteRun(project, agent, finished)
     if (finished.status === "done") Runner.applyReport(agent, item, finished.reply, await deliver(project, agent, cwd, item, delivery, finished.reply))
     if (finished.status === "done" && reviewing && review) await Review.apply(project, agent, reviewing, review.head, finished.reply).catch((error) => console.error(`Review: ${error instanceof Error ? error.message : error}`))
     if (changed && finished.status === "done") outputChanged.forEach((listener) => listener(agent))
