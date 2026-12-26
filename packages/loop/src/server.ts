@@ -44,6 +44,8 @@ const routes: [string, RegExp, Route][] = [
   ["GET", /^\/api\/models$/, () => Loop.models()],
   // The roles offered in the pickers, with their default permissions, ticket mode and interval.
   ["GET", /^\/api\/roles$/, () => Roles.catalog],
+  // Teams the New team dialog can start from.
+  ["GET", /^\/api\/templates$/, () => Roles.teamTemplates],
   // Dashboard figures: `?project=<id>` (default all) and `?days=<n>` (default 7, at most 365).
   ["GET", /^\/api\/metrics$/, ({ url }) =>
     Store.metrics(url.searchParams.get("project") || undefined, Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7)))],

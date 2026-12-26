@@ -575,7 +575,8 @@ export const Store = {
     // Fields a caller passes as undefined keep their current value.
     const given = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
     const next = { ...current, ...given, updatedAt: Date.now() }
-    if (next.status === "todo") next.agentId = ""
+    // Moving a ticket to to-do frees it; a to-do ticket can still be kept for one agent (a tech lead's Assign).
+    if (given.status === "todo") next.agentId = ""
     next.finishedAt = next.status === "done" ? (current.finishedAt ?? next.updatedAt) : null
     db.prepare("UPDATE item SET title = ?, detail = ?, team_id = ?, status = ?, agent_id = ?, result = ?, priority = ?, updated_at = ?, finished_at = ?, issue = ?, url = ?, pr = ?, pr_url = ?, review = ?, reviewed_head = ? WHERE id = ?")
       .run(next.title, next.detail, next.teamId, next.status, next.agentId, next.result, next.priority, next.updatedAt, next.finishedAt, next.issue, next.url, next.pr, next.prUrl, next.review, next.reviewedHead, id)
@@ -600,7 +601,7 @@ export const Store = {
   // team (or for any team), which becomes its. Synchronous, so two agents starting together get different items.
   takeItem: (agent: Agent) => {
     const next = Store.ticketFor(agent)
-    if (!next || next.agentId === agent.id) return next
+    if (!next || (next.agentId === agent.id && next.status === "doing")) return next
     return Store.updateItem(next.id, { status: "doing", agentId: agent.id }, agent.id)
   },
 
@@ -611,8 +612,9 @@ export const Store = {
     if (mine) return toItem(mine)
     // An in-progress ticket nobody holds (imported from GitHub with loop:doing) can be taken like a to-do.
     const next = db
-      .prepare("SELECT * FROM item WHERE project_id = ? AND (status = 'todo' OR (status = 'doing' AND agent_id = '')) AND (team_id = '' OR team_id = ?) ORDER BY team_id = '' , priority, created_at LIMIT ?")
-      .all(agent.projectId, agent.teamId, skip.size + 1)
+      // A to-do ticket kept for another agent (a tech lead's Assign) waits for that agent while it is enabled.
+      .prepare("SELECT * FROM item WHERE project_id = ? AND (status = 'todo' OR (status = 'doing' AND agent_id = '')) AND (team_id = '' OR team_id = ?) AND (agent_id = '' OR agent_id = ? OR agent_id NOT IN (SELECT id FROM agent WHERE enabled = 1)) ORDER BY agent_id = ? DESC, team_id = '' , priority, created_at LIMIT ?")
+      .all(agent.projectId, agent.teamId, agent.id, agent.id, skip.size + 1)
       .find((row) => !skip.has(String(row.id)))
     return next ? toItem(next) : undefined
   },

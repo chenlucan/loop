@@ -224,6 +224,19 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // Teams the New team dialog can start from (`/api/templates`): a mission and roles with how many of each.
+    let templates = [];
+
+    function loadTemplates() {
+        if (templates.length || state.kind !== "ready") return;
+        const base = state.base;
+        task.spawn(async () => {
+            const res = await Http.FetchAsync({ url: `${base}/api/templates` }).catch(() => null);
+            templates = res && res.ok ? res.json ?? JSON.parse(res.text) : [];
+            changed.Fire();
+        });
+    }
+
     const CUSTOM = "__custom";
     const roleOptions = () => [...roles.map((r) => ({ value: r.role, label: r.title })), { value: CUSTOM, label: "Custom role…" }];
     const roleDescription = (name) => (name === CUSTOM ? "Any role name; its role file starts from a generic template." : (roles.find((r) => r.role === name) || { description: "" }).description);
@@ -421,11 +434,24 @@ module.exports = plugin.defineWindow((ctx) => {
         teamTasks.SetText("");
         const rows = [{ role: "dev", n: 3 }, { role: "reviewer", n: 1 }];
         rows.forEach((r, i) => setRow(i, r.role, r.n));
-        newTeam = { tag: "editing", projectId: project.id, model: project.defaultModel || "", rows: rows.map((r) => r.role), error: "" };
+        newTeam = { tag: "editing", projectId: project.id, model: project.defaultModel || "", rows: rows.map((r) => r.role), template: "", error: "" };
         changed.Fire();
         Dialog.Open("new-team");
         loadModels();
         loadRoles();
+        loadTemplates();
+    }
+
+    // Starting from a template fills in the roles and, where they are still empty, the name and mission.
+    function applyTemplate(id) {
+        if (newTeam.tag !== "editing") return;
+        const template = templates.find((t) => t.id === id);
+        if (!template) return (newTeam = { ...newTeam, template: "" });
+        const rows = template.members.slice(0, MAX_ROWS);
+        rows.forEach((m, i) => setRow(i, m.role, m.count));
+        if (!teamName.Text().trim()) teamName.SetText(template.name);
+        if (!teamMission.Text().trim()) teamMission.SetText(template.mission);
+        newTeam = { ...newTeam, rows: rows.map((m) => m.role), template: id };
     }
 
     function memberRows(view) {
@@ -488,6 +514,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 body("loop-nt-body", [
                     selectField("Project", "loop-nt-project", newTeam.projectId, projects().map((p) => ({ value: p.id, label: p.name })), view.Handler((event) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, projectId: event.value ?? newTeam.projectId };
+                        changed.Fire();
+                    })),
+                    selectField("Start from", "loop-nt-template", newTeam.template, [{ value: "", label: "Choose roles yourself" }, ...templates.map((t) => ({ value: t.id, label: t.title }))], view.Handler((event) => {
+                        applyTemplate(event.value ?? "");
                         changed.Fire();
                     })),
                     field("Team name", "loop-nt-name", teamName, { placeholder: "research" }),

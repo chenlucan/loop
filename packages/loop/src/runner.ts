@@ -96,6 +96,7 @@ export const Runner = {
     const titles = new Set(Store.items(agent.projectId).filter((i) => i.status !== "done").map((i) => i.title.toLowerCase()))
     for (const proposal of report.proposals.filter((p) => !titles.has(p.title.toLowerCase())).slice(0, 5))
       Store.createItem({ projectId: agent.projectId, teamId: agent.teamId, createdBy: agent.id, ...proposal })
+    if (Roles.isLead(agent.role)) applyLeadLines(agent, report.lead)
   },
 
   readReport(reply: string) {
@@ -107,7 +108,12 @@ export const Runner = {
       const [title, ...detail] = clean(m[1]).split(" :: ")
       return { title: clean(title).slice(0, 200), detail: detail.join(" :: ").trim() }
     }).filter((p) => p.title)
-    return { status, note: clean(line?.[2] ?? "").slice(0, 1000), proposals }
+    const lead = {
+      priority: [...reply.matchAll(/^[*_\s>-]*Priority[*_]*\s*:[*_]*\s*(.+)$/gim)].flatMap((m) => m[1].match(/#\d+|\b[0-9a-f]{12}\b/g) ?? []),
+      close: [...reply.matchAll(/^[*_\s>-]*Close[*_]*\s*:[*_]*\s*(#\d+|[0-9a-f]{12})\b[*_]*\s*(?:[—–:-]\s*)?(.*)$/gim)].map((m) => ({ ref: m[1], note: clean(m[2]).slice(0, 500) })),
+      assign: [...reply.matchAll(/^[*_\s>-]*Assign[*_]*\s*:[*_]*\s*(#\d+|[0-9a-f]{12})\b\s*(?:->|→|to)\s*@?([A-Za-z0-9._-]+)/gim)].map((m) => ({ ref: m[1], agent: m[2] })),
+    }
+    return { status, note: clean(line?.[2] ?? "").slice(0, 1000), proposals, lead }
   },
 
   // Stops a running agent: interrupts its OpenCode session (the work happens in the background service, not in the
@@ -318,7 +324,7 @@ function boardSection(project: Project, agent: Agent, item: Item | undefined) {
   const names = new Map(Store.agents(project.id).map((a) => [a.id, Runner.label(a)]))
   const open = Store.items(project.id).filter((i) => i.status !== "done" && i.id !== item?.id)
   const done = Store.items(project.id).filter((i) => i.status === "done").sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
-  const show = (i: Item) => `- [${i.status}] ${i.title}${i.agentId ? ` (${names.get(i.agentId) ?? "unassigned"})` : ""}${i.status === "blocked" && i.result ? `: blocked because ${i.result}` : ""}`
+  const show = (i: Item) => `- ${ticketRef(i)} [${i.status}] ${i.title}${i.agentId ? ` (${names.get(i.agentId) ?? "unassigned"})` : ""}${i.status === "blocked" && i.result ? `: blocked because ${i.result}` : ""}`
   const mine = item
     ? `### Your ticket\n\n**${item.title}**${item.detail ? `\n\n${item.detail}` : ""}${item.result ? `\n\nWhere it stands: ${item.result}` : ""}\n\nWork on this ticket. When you finish your reply, add one line saying where it stands:\n- \`Ticket: done — <what you delivered>\` when it is complete,\n- \`Ticket: in progress — <where it stands>\` to keep it for your next run,\n- \`Ticket: blocked — <what is in the way>\` when you can't go on without help.`
     : agent.itemMode === "take"
@@ -330,7 +336,43 @@ function boardSection(project: Project, agent: Agent, item: Item | undefined) {
     `### Open tickets\n\n${open.slice(0, 30).map(show).join("\n") || "- (none)"}${open.length > 30 ? `\n- …and ${open.length - 30} more` : ""}`,
     `### Recently done\n\n${done.slice(0, 8).map((i) => `- ${i.title}${i.result ? `: ${i.result}` : ""}`).join("\n") || "- (none)"}`,
     "To propose new tickets, add lines like `New ticket: <title> :: <one-sentence detail>` to your reply (at most five, only work that isn't listed already).",
-  ].join("\n\n")
+    Roles.isLead(agent.role) ? leadSection(project, agent) : "",
+  ].filter(Boolean).join("\n\n")
+}
+
+// How the board names a ticket: its GitHub issue number when it has one, otherwise its Loop ID.
+const ticketRef = (item: Item) => (item.issue ? `#${item.issue}` : item.id)
+
+// What a tech lead may do with the board, and the devs it can give tickets to.
+function leadSection(project: Project, agent: Agent) {
+  const devs = Store.agents(project.id).filter((a) => a.teamId === agent.teamId && a.itemMode === "take" && a.enabled).map((a) => a.name)
+  return [
+    "### Sorting the board",
+    "You lead this team's board. Name tickets by the reference before each one above, and add any of these lines to your reply:",
+    "- `Priority: <ref>, <ref>, …` puts those to-do tickets first, in that order.",
+    "- `Close: <ref> — <why>` closes a duplicate or a ticket that is no longer needed (not one someone is working on).",
+    `- \`Assign: <ref> -> <agent>\` keeps a to-do ticket for one dev. Devs: ${devs.join(", ") || "(none)"}.`,
+  ].join("\n")
+}
+
+// Applies a tech lead's board lines. Tickets someone is working on are left alone, and so is anything the lines
+// name that isn't on this project's board.
+function applyLeadLines(agent: Agent, lead: ReturnType<typeof Runner.readReport>["lead"]) {
+  const items = Store.items(agent.projectId)
+  const find = (ref: string) => items.find((i) => (ref.startsWith("#") ? i.issue === Number(ref.slice(1)) : i.id === ref))
+  const ordered = [...new Set(lead.priority)].map(find).filter((i): i is Item => i !== undefined && i.status === "todo").slice(0, 30)
+  const first = Math.min(0, ...items.map((i) => i.priority))
+  ordered.forEach((item, n) => Store.updateItem(item.id, { priority: first - ordered.length + n }, agent.id))
+  for (const close of lead.close.slice(0, 10)) {
+    const item = find(close.ref)
+    if (item && (item.status === "todo" || item.status === "blocked")) Store.updateItem(item.id, { status: "done", result: `Closed by ${agent.name}: ${close.note || "not needed"}` }, agent.id)
+  }
+  const agents = Store.agents(agent.projectId)
+  for (const assign of lead.assign.slice(0, 10)) {
+    const item = find(assign.ref)
+    const dev = agents.find((a) => a.name === assign.agent && a.itemMode === "take")
+    if (item && dev && item.status === "todo") Store.updateItem(item.id, { agentId: dev.id, teamId: dev.teamId }, agent.id)
+  }
 }
 
 // Writes the OpenCode agent file that carries this agent's permission rules and returns its OpenCode agent ID.
