@@ -1,6 +1,6 @@
 # Loop: where it stands, what's missing, and the next phase
 
-Written 2026-12-25 from Loop's own data (the LoopDev project: Loop's agents working on Loop) and the code on `main`.
+Written 2026-12-25 from Loop's own data (the LoopDev project: Loop's agents working on Loop) and the code on `main`; updated 2026-12-26 with the second day's numbers and the final shape.
 
 ## The goal
 
@@ -30,6 +30,8 @@ A team defines projects, teams and roles once. Loop runs the agents on schedules
 | Code | 28 agent commits on 10 branches, about 1,440 lines. **None reached `main`.** Several branches edit the same file; an agent filed a ticket to merge them |
 | Scope | A quant team was created in the Loop repository, and its research landed there (since closed) |
 
+**The second day (2026-12-26)** made 90 runs: 22 finished and 68 failed, every failure because the OpenRouter account was out of credits. Loop kept starting runs into it all day without telling anyone. Over both days that is 123 runs, 25% finished, $41. Tickets: 30, of which 15 done. Still nothing merged, because pull requests are off for LoopDev. With budgets and the provider pause (step 3, now built), those 68 failures would have been one failure and a "Resume" under Needs you.
+
 At today's cost, the Dev team's schedule (5 devs and a CI agent every 30 minutes, a reviewer every hour) would be 312 runs and about **$490 a day** if every run did work.
 
 ## Gaps, in order of how much they block the goal
@@ -44,7 +46,7 @@ At today's cost, the Dev team's schedule (5 devs and a CI agent every 30 minutes
 
 ## Next phase: close the loop
 
-Each step is usable on its own and is measured by the outcome measures in step 5.
+Each step is usable on its own and is measured by the outcome measures in step 5. Steps 1 to 3 are built (checked with stand-ins; pull requests not yet on a real repository).
 
 1. **Agents open pull requests.** One branch per ticket (not per agent), rebased on the base branch; the agent opens a PR that says "Closes #N"; the ticket shows its PR. A ticket is done when its PR merges, not when the agent says so.
 2. **Review and merge gate.** The reviewer reviews open PRs (approve or request changes, as GitHub reviews); CI must pass; a tech lead (agent or person) merges. Per project: merge needs a person's approval (default), or agents may merge when CI passes and a reviewer approved.
@@ -54,6 +56,35 @@ Each step is usable on its own and is measured by the outcome measures in step 5
 6. **Fewer collisions.** Loop flags a new ticket that looks like an open one; the tech lead dedupes and assigns; a ticket can name the area (folder) it touches, and two agents don't take tickets on the same area at once.
 
 After that: notarized macOS, tested Linux and Windows builds, guided setup (`gh`, providers), web UI parity, then agent communication and the OpenCode core work (DESIGN.md 3b).
+
+## The final shape
+
+Where this ends up, so each step can be judged by whether it moves toward it.
+
+**One sentence.** Loop is a scheduler for teams of AI agents whose shared state is the repository's GitHub issues and pull requests. People manage it by team health and a single "Needs you" queue, not by chatting.
+
+**The parts, and which exist today.**
+
+| Layer | Final shape | Today |
+|---|---|---|
+| Work | Tickets are GitHub issues, changes are pull requests, approval is a GitHub review, done is merged. Loop keeps nothing people need that GitHub doesn't show. | Built; pull requests not yet tried on a real repository |
+| Teams | A team is a template plus a mission: Product (tech lead, devs, reviewer, ticket proposer), Research (researchers, brainstorm, reviewer), Quant research (research only), Maintainer (triage, reviewer, digest). Roles are Markdown files in the repository, versioned with the code. | Teams and role files exist; templates and the newer roles don't |
+| Control | The scheduler starts agents only when it pays: a ticket waits, something changed, the budget allows, the provider works. One agent per area of code at a time. The review gate and merge rule decide what ships. | Built except areas of code |
+| People | Dashboard of team health; Needs you is the only queue (merge this, resume that provider, raise this budget, unblock this ticket); a daily digest per project; outcome numbers: merged PRs a day, dollars per merged PR, ticket-to-merge time. | Health and Needs you built; digest and outcomes not |
+| Runtime | An always-on Loop server (a spare machine, a devbox, a container), with the desktop and web apps as clients of it. A laptop that sleeps can't run a team around the clock. | The server runs inside the desktop app or on its own (`loop serve`); the desktop can't point at a remote server yet |
+| Agents | OpenCode does the work, on any model; each role gets the cheapest model that does it well. Agents coordinate through artifacts (tickets, PR reviews, published notes), with a tech lead agent who sorts, dedupes and assigns. No agent-to-agent chat. | OpenCode and any model built; a model per role and the tech lead don't exist |
+
+**What it deliberately isn't.** It isn't a chat app with many tabs, and it isn't a company that runs itself. Agents propose and do the work, and a person approves what merges, unless a project chooses to let Loop merge reviewed, passing PRs.
+
+**How we'll know it works.** A team runs for a week on a real repository and the numbers say: merged PRs a day go up, dollars per merged PR go down, and Needs you stays short. If dollars per merged PR doesn't beat what a person would pay for the same changes, add fewer agents, not more.
+
+**What's left, in order:**
+1. Turn on pull requests for LoopDev, the real-repository test of steps 1 and 2.
+2. Roles v2 and team templates.
+3. Outcomes and the daily digest.
+4. Always-on server with a remote desktop connection.
+5. Areas of code and the tech lead, for fewer collisions.
+6. Notarized and cross-platform builds.
 
 ## How useful is this to the open source community?
 
