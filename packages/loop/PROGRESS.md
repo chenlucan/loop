@@ -182,3 +182,11 @@ Not fixed, listed in DEV.md: reconnecting after a disconnect, and a run's report
 - Desktop: budget field in New team and Edit team, spending on team cards and pages, held agents' cards say why (Out of budget, Provider paused, Quiet), Needs you lists paused providers (Resume) and teams out of budget (Change budget), quiet-runs switch on the project page.
 - Checked with a stand-in opencode: 19 direct checks (quiet after a run, wakes for a ticket, a base commit and another agent's output, budget hold and raise, credit pause, Run now resumes, rate-limit pause, quiet off). A server with the scheduler on and 1-minute agents: a $0.50 team overshot to $0.90 with three runs going at once, then held; raising the budget made them quiet; one new ticket woke one dev and the reviewer, not all three devs; a credit error paused the provider until Resume. Headless renders of the Dashboard and an out-of-budget team page.
 - ROADMAP.md: refreshed numbers and a "final shape" section.
+
+## 2026-12-26: Phase 2, step 4: roles v2 and team templates
+
+- `src/roles.ts`: tech-lead, researcher, brainstorm and ticket-proposer role files and catalog entries (read-only planners); `teamTemplates` (Product, Research, Quant research); `Roles.isLead`.
+- `src/runner.ts`: open tickets in the brief carry a reference; a lead's brief adds "Sorting the board"; `Priority:`, `Close:` and `Assign:` lines are applied for leads only, never to tickets in progress.
+- `src/store.ts`: a to-do ticket can be kept for one agent (it waits for that agent while it is enabled); only a move to to-do frees a ticket; taking an assigned ticket moves it to in progress.
+- API `GET /api/templates`; desktop New team has "Start from" with the three templates.
+- Checked with a stand-in opencode: the Product template creates the six agents with the right permissions, modes and intervals; the lead's lines reorder (C, A first), close D with the reason, keep B for dev-3 (others skip it; free again when dev-3 is off); a ticket in progress isn't closed; a dev's lead lines are ignored. Rendered New team with Product team picked.
