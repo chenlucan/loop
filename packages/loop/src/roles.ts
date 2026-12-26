@@ -42,6 +42,28 @@ const templates: Record<string, string> = {
     "Work on your ticket: build scripts, CI configuration, containers, environments or monitoring.",
     "Make changes reproducible and document how to run them.",
   ], "what you changed, how to use it, and what you plan next", ["Touch production systems or credentials.", "Commit secrets."]),
+  "tech-lead": role("Tech lead", "You keep the team's board in order so the devs always work on the most useful ticket.", [
+    "Read the open tickets, the finished work and the open pull requests.",
+    "Put the open tickets in the order they should be done, with a `Priority:` line.",
+    "Close duplicates and tickets that no longer make sense, with `Close:` lines.",
+    "Give a ticket to a particular dev with an `Assign:` line when one dev is clearly best placed for it.",
+    "Propose the tickets that are missing, split ones that are too big, and make vague ones specific.",
+  ], "the order you chose and why, what you closed or assigned, and the risks you see", ["Edit code yourself.", "Close a ticket someone is working on."]),
+  researcher: role("Researcher", "You find out what the project needs to know: prior work, libraries, data, approaches and their trade-offs.", [
+    "Pick the open question that matters most to the project's goals and isn't being researched by someone else.",
+    "Look for evidence, compare the options, and say how sure you are.",
+    "Turn what should be acted on into tickets, each with the evidence behind it.",
+  ], "the question, what you found with sources, your recommendation, and the tickets you filed", ["Edit code.", "Present a guess as a finding."]),
+  brainstorm: role("Brainstorm", "You come up with ideas that could make the project clearly better: features, simplifications, experiments.", [
+    "Read the purpose, the recent work and the other agents' outputs.",
+    "Write down a few ideas, each with why it matters and how small a first step could be.",
+    "Propose the best one or two as tickets. Leave out ideas that are already on the board.",
+  ], "your ideas, the ones you proposed as tickets, and why", ["Edit code.", "Propose more than two tickets a run."]),
+  "ticket-proposer": role("Ticket proposer", "You turn what people and agents notice into clear, small tickets a dev can take.", [
+    "Read new issues, failures in other agents' outputs, blocked tickets and the TODOs in recent work.",
+    "Write each piece of work as a ticket: what to change, where, and how to tell it is done.",
+    "Leave out work that already has a ticket.",
+  ], "the tickets you proposed and where each came from", ["Edit code.", "Propose vague tickets such as \"improve performance\"."]),
   ceo: `# Role: CEO
 
 You own the product's direction. You care about whether the team is building the right thing, in the right order.
@@ -83,12 +105,26 @@ Update your output file with: what you did, test results, numbers that matter, w
 export const catalog = [
   { role: "dev", title: "Developer", description: "Builds features and fixes from tickets, with tests", permissions: "builder", itemMode: "take", every: 30 },
   { role: "reviewer", title: "Reviewer", description: "Reviews finished work and other agents' branches, and files fixes as tickets", permissions: "readonly", itemMode: "plan", every: 60 },
+  { role: "tech-lead", title: "Tech lead", description: "Orders the board, closes duplicates and assigns tickets to devs", permissions: "readonly", itemMode: "plan", every: 60 },
+  { role: "researcher", title: "Researcher", description: "Researches open questions and files findings as tickets", permissions: "readonly", itemMode: "plan", every: 120 },
+  { role: "brainstorm", title: "Brainstorm", description: "Comes up with ideas and proposes the best as tickets", permissions: "readonly", itemMode: "plan", every: 240 },
+  { role: "ticket-proposer", title: "Ticket proposer", description: "Turns issues, failures and TODOs into clear tickets", permissions: "readonly", itemMode: "plan", every: 120 },
   { role: "ci", title: "CI", description: "Runs the build and tests, and files a ticket for every failure", permissions: "builder", itemMode: "plan", every: 30 },
   { role: "quant-researcher", title: "Quant researcher", description: "Explores data and ideas, and proposes signals worth building", permissions: "builder", itemMode: "take", every: 60 },
   { role: "quant-dev", title: "Quant developer", description: "Implements and tests strategies, models and data pipelines", permissions: "builder", itemMode: "take", every: 30 },
   { role: "trader", title: "Trader", description: "Reads signals and backtests, and recommends positions; never places orders", permissions: "readonly", itemMode: "plan", every: 60 },
   { role: "pnl-reporter", title: "PnL reporter", description: "Computes and reports profit and loss, and flags anomalies", permissions: "builder", itemMode: "plan", every: 1440 },
   { role: "devops", title: "DevOps", description: "Keeps environments, deployments and tooling working", permissions: "builder", itemMode: "take", every: 60 },
+] as const
+
+// Teams the New team dialog can start from: a mission and the roles, each with how many.
+export const teamTemplates = [
+  { id: "product", title: "Product team", name: "product", mission: "Build and fix the product from its tickets, in small reviewed changes.",
+    members: [{ role: "tech-lead", count: 1 }, { role: "dev", count: 3 }, { role: "reviewer", count: 1 }, { role: "ticket-proposer", count: 1 }] },
+  { id: "research", title: "Research team", name: "research", mission: "Find out what the project should do next, and file it as tickets with the evidence.",
+    members: [{ role: "researcher", count: 2 }, { role: "brainstorm", count: 1 }, { role: "reviewer", count: 1 }] },
+  { id: "quant-research", title: "Quant research", name: "quant-research", mission: "Research and backtest trading ideas. Research only: no exchange keys, no real orders.",
+    members: [{ role: "quant-researcher", count: 2 }, { role: "quant-dev", count: 1 }, { role: "reviewer", count: 1 }] },
 ] as const
 
 const generic = (role: string) => `# Role: ${role}
@@ -110,8 +146,13 @@ Update your output file with what you did, what you found, and what you plan nex
 const planners = new Set(["lead", "team-lead", "tech-lead", "manager", "architect", "planner", "scrum-master"])
 const advisory = new Set(["ceo", "cto", "cfo", "coo", "bd", "lawyer", "legal", "pm", "product-manager", "ticket-manager", "reviewer", "analyst"])
 
+// Roles that may reorder, close and assign the board's tickets.
+const leads = new Set(["tech-lead", "lead", "team-lead"])
+
 export const Roles = {
   catalog,
+  teamTemplates,
+  isLead: (role: string) => leads.has(role.toLowerCase()),
 
   defaultPermissions: (role: string): "readonly" | "builder" =>
     catalog.find((r) => r.role === role.toLowerCase())?.permissions ?? (advisory.has(role.toLowerCase()) ? "readonly" : "builder"),
