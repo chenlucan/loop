@@ -396,6 +396,10 @@ module.exports = plugin.defineWindow((ctx) => {
     // New team: the team, its agents (rows of role, how many and how often) and the tickets it starts with.
     const teamName = ctx.CreateEditor("");
     const teamMission = ctx.CreateEditor("");
+    const teamBudget = ctx.CreateEditor("");
+    const BUDGET_LABEL = "Daily budget in dollars (agents stop starting once the team has spent it; empty for no limit)";
+    // The budget field as sent: "$5" and "5" are 5, empty is 0 (no limit); anything else is sent as typed and refused by the server.
+    const dollars = (text) => text.trim().replace(/^\$/, "") || "0";
     const teamTasks = ctx.CreateEditor("");
     // Up to six role rows, each with its own editors for how many, how often and a custom role name.
     const MAX_ROWS = 6;
@@ -413,6 +417,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!project) return openNewProject();
         teamName.SetText("");
         teamMission.SetText("");
+        teamBudget.SetText("");
         teamTasks.SetText("");
         const rows = [{ role: "dev", n: 3 }, { role: "reviewer", n: 1 }];
         rows.forEach((r, i) => setRow(i, r.role, r.n));
@@ -488,6 +493,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     field("Team name", "loop-nt-name", teamName, { placeholder: "research" }),
                     field("Mission", "loop-nt-mission", teamMission, { placeholder: "What this team is for, in a sentence" }),
                     memberRows(view),
+                    field(BUDGET_LABEL, "loop-nt-budget", teamBudget, { placeholder: "No limit" }),
                     modelField("Model", "loop-nt-model", newTeam.model, "Project default", view.Handler((event) => {
                         if (newTeam.tag === "editing") newTeam = { ...newTeam, model: event.value ?? "" };
                         changed.Fire();
@@ -499,6 +505,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     submitDialog(() => newTeam, (v) => (newTeam = v), (editing) => send("POST", `/api/projects/${editing.projectId}/teams`, {
                         name: teamName.Text().trim(),
                         mission: teamMission.Text(),
+                        budget: dollars(teamBudget.Text()),
                         members: members(editing),
                         items: teamTasks.Text(),
                     }), (result) => result && result.team && go("teams", result.team.id))),
@@ -506,14 +513,16 @@ module.exports = plugin.defineWindow((ctx) => {
         },
     });
 
-    // Edit team: its name and mission.
+    // Edit team: its name, mission and daily budget.
     const editTeamName = ctx.CreateEditor("");
     const editTeamMission = ctx.CreateEditor("");
+    const editTeamBudget = ctx.CreateEditor("");
     let editTeam = { tag: "closed" };
 
     function openEditTeam(team) {
         editTeamName.SetText(team.name);
         editTeamMission.SetText(team.mission || "");
+        editTeamBudget.SetText(team.budget ? String(team.budget) : "");
         editTeam = { tag: "editing", team, error: "" };
         changed.Fire();
         Dialog.Open("edit-team");
@@ -529,9 +538,9 @@ module.exports = plugin.defineWindow((ctx) => {
             const busy = editTeam.tag === "submitting";
             return ui.col({ key: "loop-et", w: "full", fill: "bg-base", shrink: true, minH: 0 }, [
                 ui.dialogHeader({ key: "loop-et-header", title: `Edit team ${editTeam.team.name}`, description: "Its agents read the mission at the start of every run." }),
-                body("loop-et-body", [field("Team name", "loop-et-name", editTeamName), field("Mission", "loop-et-mission", editTeamMission, { multiline: true }), errorText(editTeam.error)]),
+                body("loop-et-body", [field("Team name", "loop-et-name", editTeamName), field("Mission", "loop-et-mission", editTeamMission, { multiline: true }), field(BUDGET_LABEL, "loop-et-budget", editTeamBudget, { placeholder: "No limit" }), errorText(editTeam.error)]),
                 footer(view, "loop-et", busy, "Save", "Saving…", () =>
-                    submitDialog(() => editTeam, (v) => (editTeam = v), (editing) => send("PATCH", `/api/teams/${editing.team.id}`, { name: editTeamName.Text().trim(), mission: editTeamMission.Text() }))),
+                    submitDialog(() => editTeam, (v) => (editTeam = v), (editing) => send("PATCH", `/api/teams/${editing.team.id}`, { name: editTeamName.Text().trim(), mission: editTeamMission.Text(), budget: dollars(editTeamBudget.Text()) }))),
             ]);
         },
     });
@@ -767,6 +776,7 @@ module.exports = plugin.defineWindow((ctx) => {
         attention: { label: "Needs attention", variant: "warning", fill: "status-warning", icon: "warning" },
         blocked: { label: "Blocked", variant: "danger", fill: "status-danger", icon: "circle-exclamation" },
         paused: { label: "Paused", variant: "neutral", fill: "text-weaker", icon: "stop" },
+        "out of budget": { label: "Out of budget", variant: "warning", fill: "status-warning", icon: "circle-ban-sign" },
         idle: { label: "Idle", variant: "subtle", fill: "text-weaker", icon: "clock" },
     });
     const ROLE_ICON = Object.freeze({ dev: "code", reviewer: "review", ci: "checklist", "quant-researcher": "flask", "quant-dev": "code-slash", trader: "window-analytics", "pnl-reporter": "file-document", devops: "server" });
@@ -795,6 +805,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const picked = await Menu.OpenAsync({ anchorKey: key, items: items.filter(Boolean), align: "end" });
             if (picked) onPick(picked);
         })) });
+    const usd = (n) => "$" + n.toFixed(2);
     const money = (n) => "$" + (n >= 1 ? n.toFixed(2) : n.toFixed(4));
     const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const totalOf = (c) => c.todo + c.doing + (c.review || 0) + c.blocked + c.done;
@@ -859,10 +870,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.row({ gap: 8, align: "center", wrap: true }, roles.length ? roles.map((r) => ui.row({ key: r, gap: 3, align: "center" }, [ui.icon(roleIcon(r), { size: 13, color: "icon-weak" }), ui.text(`${agents.filter((a) => a.role === r).length} ${r}`, SMALL)])) : [ui.text("–", SMALL)]),
                 progressBar(st.tickets, 212),
                 ui.text(`${st.running ? `${st.running} running · ` : ""}${st.tickets.doing} in progress · ${st.tickets.review ? `${st.tickets.review} in review · ` : ""}${st.tickets.todo} to do · ${st.doneThisWeek} done this week`, { size: 12, color: "text-weak", wrap: true }),
+                ui.text(spendText(st), { size: 12, color: st.health === "out of budget" ? "status-warning" : "text-weaker", wrap: true }),
                 news,
             ]),
         ]);
     }
+
+    // "$1.20 of $5.00 today · 2 quiet": what the team spent since midnight, against its budget if it has one.
+    const spendText = (st) => [st.budget ? `${usd(st.spentToday)} of ${usd(st.budget)} today` : `${usd(st.spentToday)} today, no budget`, st.quiet ? `${st.quiet} quiet` : null].filter(Boolean).join(" · ");
 
     const teamGrid = (view, teams) => ui.row({ gap: 10, wrap: true }, teams.map((t) => teamCard(view, t)));
 
@@ -874,11 +889,28 @@ module.exports = plugin.defineWindow((ctx) => {
         const summary = [`${plural(teams.length, "team")}`, `${allAgents().length} agents`, `${state.data.running} running`, count("blocked") ? `${count("blocked")} blocked` : null, count("attention") ? `${count("attention")} need attention` : null].filter(Boolean).join(" · ");
         const needs = teams.flatMap((t) => t.status.blockedOn.map((b, n) => ({ key: `${t.id}-${n}`, team: t, ...b })));
         const merges = teams.filter((t) => t.project.mergePolicy !== "agents").flatMap((t) => (t.status.toMerge || []).map((m) => ({ key: `${t.id}-pr-${m.pr}`, team: t, ...m })));
+        const pauses = state.data.pauses || [];
+        const broke = teams.filter((t) => t.status.health === "out of budget");
         return ui.col({ gap: 16 }, [
             pageHead(view, { title: "Dashboard", subtitle: summary, actions: [schedulerSwitch(view)] }),
             teams.length ? teamGrid(view, teams) : empty("No teams yet.", button(view, "loop-dash-new-team", "New team", () => openNewTeam(projects()[0].id), "primary")),
-            needs.length || merges.length ? ui.col({ gap: 4 }, [
+            needs.length || merges.length || pauses.length || broke.length ? ui.col({ gap: 4 }, [
                 ui.text("NEEDS YOU", { size: 11, color: "status-danger" }),
+                ...pauses.map((p) => ui.row({ key: `pause-${p.provider}`, gap: 8, align: "center", py: 3, px: 6, radius: 6 }, [
+                    ui.icon("circle-ban-sign", { size: 14, color: "status-warning" }),
+                    ui.col({ gap: 1, w: 560 }, [
+                        ui.text(`${p.text} (${plural(p.agents.length, "agent")})`, { size: 12, color: "text-base", wrap: true }),
+                        ui.text(`${p.agent}: ${p.error}`, { size: 11, color: "text-weaker", wrap: true, maxLines: 2, truncate: true }),
+                    ]),
+                    ui.spacer(),
+                    button(view, `pause-${p.provider}-resume`, "Resume", () => post(`/api/providers/${encodeURIComponent(p.provider)}/resume`)),
+                ])),
+                ...broke.map((t) => ui.row({ key: `broke-${t.id}`, gap: 8, align: "center", py: 3, px: 6, radius: 6 }, [
+                    ui.icon("circle-ban-sign", { size: 14, color: "status-warning" }),
+                    ui.text(`${t.name} is out of budget: ${spendText(t.status)}. Its agents start again tomorrow.`, { size: 12, color: "text-base", wrap: true, w: 560 }),
+                    ui.spacer(),
+                    button(view, `broke-${t.id}-edit`, "Change budget", () => openEditTeam(t)),
+                ])),
                 ...merges.map((m) => ui.row({ key: `merge-${m.key}`, gap: 8, align: "center", py: 3, px: 6, radius: 6, hover: "surface-hover", cursor: "pointer", label: `Open pull request #${m.pr}`, onPress: view.Handler(() => System.OpenExternal(m.url)) }, [
                     ui.icon("branch", { size: 14, color: "status-info" }),
                     ui.text(`Approved, ready to merge: PR #${m.pr} ${m.title}`, { size: 12, color: "text-base", wrap: true, w: 560 }),
@@ -1020,6 +1052,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.text(`${project.git ? `${project.repo} · branch ${project.baseBranch}` : `${project.repo} · not a git repository: agents share the folder`} · ${project.defaultModel || "OpenCode's default model"}${project.contextFiles.length ? ` · reads ${project.contextFiles.join(", ")}` : ""}`, { size: 11, color: "text-weaker", wrap: true, w: 720 }),
             project.missingFiles && project.missingFiles.length ? ui.text(`Nothing in the folder matches ${project.missingFiles.join(", ")} yet; agents are told so.`, { size: 12, color: "status-warning", wrap: true, w: 720 }) : null,
             githubLine,
+            ui.switch({ key: `${project.id}-quiet`, label: "Skip runs when an agent has nothing to do (no ticket for it, nothing new since its last run)", checked: project.quietRuns !== false, onChange: view.Handler((event) => send("PATCH", `/api/projects/${project.id}`, { quietRuns: event.checked === true })) }),
             ui.col({ gap: 8 }, [ui.text("TEAMS", SMALL), teams.length ? teamGrid(view, teams) : empty("No teams yet.", button(view, `${project.id}-new-team-empty`, "New team", () => openNewTeam(project.id)))]),
             ui.col({ gap: 6 }, [
                 ui.row({ gap: 8, align: "center" }, [ui.text("TICKETS", SMALL), ui.spacer(), button(view, `${project.id}-add-tickets`, "Add tickets", () => openAddTasks(project.id), "ghost")]),
@@ -1097,7 +1130,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     }),
                 ],
             }),
-            ui.row({ gap: 10, align: "center" }, [progressBar(team.status.tickets, 260), ui.text(`${team.status.tickets.done} of ${plural(totalOf(team.status.tickets), "ticket")} done · ${team.status.doneThisWeek} this week`, LABEL)]),
+            ui.row({ gap: 10, align: "center" }, [progressBar(team.status.tickets, 260), ui.text(`${team.status.tickets.done} of ${plural(totalOf(team.status.tickets), "ticket")} done · ${team.status.doneThisWeek} this week · ${spendText(team.status)}`, LABEL)]),
             ui.col({ gap: 8 }, [ui.text("AGENTS", SMALL), agents.length ? ui.row({ gap: 14, wrap: true }, agents.map((agent) => agentCard(view, agent))) : empty("No agents yet.", button(view, `${team.id}-add-agents-empty`, "Add agents", () => openAddAgents(team)))]),
             ui.col({ gap: 6 }, [ui.text("TICKETS", SMALL), tickets ? ticketList(view, project, tickets, team.id) : ui.text("Loading tickets…", LABEL)]),
         ]);
@@ -1112,6 +1145,10 @@ module.exports = plugin.defineWindow((ctx) => {
         stopped: { label: "Stopped", tone: "text-weaker" },
         done: { label: "Idle", tone: "status-info" },
         idle: { label: "New", tone: "text-weaker" },
+        // Held by the scheduler (agent.held): nothing to do, the team's budget is spent, or its provider is paused.
+        quiet: { label: "Quiet", tone: "text-weaker" },
+        budget: { label: "Out of budget", tone: "status-warning", tint: "status-warning-bg" },
+        provider: { label: "Provider paused", tone: "status-warning", tint: "status-warning-bg" },
     });
 
     function agentCard(view, agent) {
@@ -1140,6 +1177,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ]),
                 ]),
                 agent.running && now ? ui.shimmer(line, lineStyle) : ui.text(line, lineStyle),
+                agent.held && !agent.running && agent.enabled ? ui.text(agent.held.text, { size: 11, color: a.tone, wrap: true, maxLines: 2, truncate: true }) : null,
                 ticket && ticket.pr ? ui.row({ gap: 4, align: "center" }, [ui.icon("branch", { size: 12, color: "status-info" }), ui.text(`PR #${ticket.pr} ${ticket.review === "approved" ? "approved" : ticket.review === "changes" ? "needs changes" : "in review"}`, { size: 11, color: "status-info" })]) : null,
                 ui.row({ gap: 6, align: "center" }, [
                     ui.icon("clock", { size: 12, color: "icon-weak" }),
@@ -1168,7 +1206,7 @@ module.exports = plugin.defineWindow((ctx) => {
         return items.find((i) => i.status === "doing") || items.find((i) => i.status === "review");
     }
 
-    const agentStatus = (agent) => (agent.running ? "running" : !agent.enabled ? "paused" : agent.lastRun ? agent.lastRun.status : "idle");
+    const agentStatus = (agent) => (agent.running ? "running" : !agent.enabled ? "paused" : agent.held ? agent.held.kind : agent.lastRun ? agent.lastRun.status : "idle");
     const schedule = (agent) => (agent.intervalMinutes ? `every ${agent.intervalMinutes >= 60 && agent.intervalMinutes % 60 === 0 ? `${agent.intervalMinutes / 60}h` : `${agent.intervalMinutes}m`}` : agent.triggerAfter.length ? "on trigger" : "manual");
 
 
