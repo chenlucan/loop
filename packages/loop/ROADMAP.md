@@ -46,7 +46,7 @@ At today's cost, the Dev team's schedule (5 devs and a CI agent every 30 minutes
 
 ## Next phase: close the loop
 
-Each step is usable on its own and is measured by the outcome measures in step 5. Steps 1 to 3 are built (checked with stand-ins; pull requests not yet on a real repository).
+Each step is usable on its own and is measured by the outcome measures in step 5. Steps 1 to 4 are built (checked with stand-ins; pull requests not yet on a real repository). The remaining work is filed as LoopDev tickets, GitHub issues #65 to #77.
 
 1. **Agents open pull requests.** One branch per ticket (not per agent), rebased on the base branch; the agent opens a PR that says "Closes #N"; the ticket shows its PR. A ticket is done when its PR merges, not when the agent says so.
 2. **Review and merge gate.** The reviewer reviews open PRs (approve or request changes, as GitHub reviews); CI must pass; a tech lead (agent or person) merges. Per project: merge needs a person's approval (default), or agents may merge when CI passes and a reviewer approved.
@@ -68,7 +68,7 @@ Where this ends up, so each step can be judged by whether it moves toward it.
 | Layer | Final shape | Today |
 |---|---|---|
 | Work | Tickets are GitHub issues, changes are pull requests, approval is a GitHub review, done is merged. Loop keeps nothing people need that GitHub doesn't show. | Built; pull requests not yet tried on a real repository |
-| Teams | A team is a template plus a mission: Product (tech lead, devs, reviewer, ticket proposer), Research (researchers, brainstorm, reviewer), Quant research (research only), Maintainer (triage, reviewer, digest). Roles are Markdown files in the repository, versioned with the code. | Teams and role files exist; templates and the newer roles don't |
+| Teams | A team is a template plus a mission: Product (tech lead, devs, reviewer, ticket proposer), Research (researchers, brainstorm, reviewer), Quant research (research only), Maintainer (triage, reviewer, digest). Roles are Markdown files in the repository, versioned with the code. | Built: Product, Research and Quant research templates and the tech lead, researcher, brainstorm and ticket-proposer roles; Maintainer not yet (#71) |
 | Control | The scheduler starts agents only when it pays: a ticket waits, something changed, the budget allows, the provider works. One agent per area of code at a time. The review gate and merge rule decide what ships. | Built except areas of code |
 | People | Dashboard of team health; Needs you is the only queue (merge this, resume that provider, raise this budget, unblock this ticket); a daily digest per project; outcome numbers: merged PRs a day, dollars per merged PR, ticket-to-merge time. | Health and Needs you built; digest and outcomes not |
 | Runtime | An always-on Loop server (a spare machine, a devbox, a container), with the desktop and web apps as clients of it. A laptop that sleeps can't run a team around the clock. | The server runs inside the desktop app or on its own (`loop serve`); the desktop can't point at a remote server yet |
@@ -80,7 +80,7 @@ Where this ends up, so each step can be judged by whether it moves toward it.
 
 **What's left, in order:**
 1. Turn on pull requests for LoopDev, the real-repository test of steps 1 and 2.
-2. Roles v2 and team templates.
+2. ~~Roles v2 and team templates.~~ Built.
 3. Outcomes and the daily digest.
 4. Always-on server with a remote desktop connection.
 5. Areas of code and the tech lead, for fewer collisions.
