@@ -326,3 +326,11 @@ Today Loop's server sits beside OpenCode and drives it through the `opencode` CL
 - **Merge rule**, per project: *a person merges* (default; approved pull requests are listed under Needs you and open on GitHub), or *Loop merges* once a reviewer approved and every check passed (or there are none), squashing and deleting the branch. Either way a merged pull request makes the ticket done and closes its issue.
 
 The sidebar now lists Projects with their teams nested under them; Home is Loop's Dashboard, and OpenCode's own Sessions list shows the agents' sessions, so Loop's Dashboard, Teams and Sessions entries are gone (user feedback, 2026-12-26).
+
+## Budgets and quiet runs (Phase 2, step 3)
+
+Before the scheduler starts a due agent, `Budget.hold` (src/budget.ts) may hold it back, and the card says why. Runs a person starts (Run now, chat) are never held.
+
+- **Out of budget.** A team can have a daily budget in dollars. Once its agents' runs since local midnight cost that much, none of them start until the next day. Cost is known when a run ends, so runs already going can take the team past its budget.
+- **Provider paused.** A run that fails with a credit error pauses every agent on that provider (the first part of the model, such as `openrouter`) until a person clicks Resume under Needs you. A rate-limit error pauses them for 15 minutes (`LOOP_RATE_LIMIT_PAUSE_MIN`). A run on that provider that works (Run now) lifts the pause.
+- **Quiet.** With the project's quiet-runs switch on (the default), an agent is skipped when its last run finished, nothing waits for it, and nothing it reads has changed since. What counts as waiting: a ticket to take for devs, a pull request to review for reviewers. What counts as changed: each run stores a mark of what the agent reads. Agents that take tickets mark only the base branch's commit, so they wake for a ticket, not for other agents' news; one new ticket wakes one of them. Agents that plan also mark the last ticket change by someone else and other agents' published outputs. A failed or stopped last run is never quiet, and a trigger from a followed agent always runs.
