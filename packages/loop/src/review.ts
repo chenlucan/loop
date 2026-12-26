@@ -14,12 +14,17 @@ const reviewing = new Set<string>()
 export const Review = {
   // The pull request this reviewer should review: one in review that has no verdict for its latest commit.
   pick(project: Project, agent: Agent) {
-    if (!project.pullRequests || !project.github || agent.role !== "reviewer" || agent.workspace !== "worktree") return undefined
-    const item = Store.items(project.id)
-      .filter((i) => i.status === "review" && i.pr && !reviewing.has(i.id) && i.agentId !== agent.id)
-      .find((i) => !i.review || i.reviewedHead !== remoteHead(project, i))
+    const item = Review.waiting(project, agent)
     if (item) reviewing.add(item.id)
     return item
+  },
+
+  // The pull request this reviewer would review next, without taking it.
+  waiting(project: Project, agent: Agent) {
+    if (!project.pullRequests || !project.github || agent.role !== "reviewer" || agent.workspace !== "worktree") return undefined
+    return Store.items(project.id)
+      .filter((i) => i.status === "review" && i.pr && !reviewing.has(i.id) && i.agentId !== agent.id)
+      .find((i) => !i.review || i.reviewedHead !== remoteHead(project, i))
   },
 
   release: (item: Item) => reviewing.delete(item.id),

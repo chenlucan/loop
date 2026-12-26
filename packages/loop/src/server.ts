@@ -7,6 +7,7 @@ import { Runner, running } from "./runner.ts"
 import { Roles } from "./roles.ts"
 import { Thread } from "./thread.ts"
 import { Scheduler } from "./scheduler.ts"
+import { Budget } from "./budget.ts"
 import { GitHub } from "./github.ts"
 
 const ui = new URL("./ui.html", import.meta.url)
@@ -28,6 +29,11 @@ const routes: [string, RegExp, Route][] = [
       agents: Store.agents(project.id).map(Loop.view),
     })),
     running: running.size,
+    // Providers paused after credit or rate-limit errors, with the agents that wait for them.
+    pauses: Budget.pauses().map((pause) => ({
+      ...pause,
+      agents: Store.projects().flatMap((project) => Store.agents(project.id).filter((agent) => agent.enabled && Budget.provider(project, agent) === pause.provider).map((agent) => agent.name)),
+    })),
     scheduler: { available: schedulerAvailable, enabled: schedulerAvailable && Scheduler.enabled() },
   })],
   ["PUT", /^\/api\/scheduler$/, ({ body }) => {
@@ -71,6 +77,7 @@ const routes: [string, RegExp, Route][] = [
       ...(body.baseBranch !== undefined && { baseBranch: str(body.baseBranch) }),
       ...(body.pullRequests !== undefined && { pullRequests: body.pullRequests === true }),
       ...(body.mergePolicy !== undefined && { mergePolicy: body.mergePolicy === "agents" ? ("agents" as const) : ("person" as const) }),
+      ...(body.quietRuns !== undefined && { quietRuns: body.quietRuns === true }),
     })],
   // Tickets as GitHub issues: where they would go and as whom, and connecting or disconnecting.
   ["GET", /^\/api\/projects\/([\w]+)\/github$/, async ({ params }) => {
@@ -104,6 +111,7 @@ const routes: [string, RegExp, Route][] = [
     Loop.createTeam(params[0], {
       name: str(body.name),
       mission: str(body.mission),
+      budget: Number(body.budget ?? 0),
       members: (Array.isArray(body.members) ? body.members : []).map((member: Record<string, unknown>) => ({
         role: str(member.role),
         count: Number(member.count ?? 1),
@@ -112,7 +120,13 @@ const routes: [string, RegExp, Route][] = [
       items: lines(body.items),
     })],
   ["PATCH", /^\/api\/teams\/([\w]+)$/, ({ params, body }) =>
-    Loop.updateTeam(params[0], { ...(body.name !== undefined && { name: str(body.name) }), ...(body.mission !== undefined && { mission: str(body.mission) }) })],
+    Loop.updateTeam(params[0], {
+      ...(body.name !== undefined && { name: str(body.name) }),
+      ...(body.mission !== undefined && { mission: str(body.mission) }),
+      ...(body.budget !== undefined && { budget: Number(body.budget) }),
+    })],
+  // A provider paused after a credit or rate-limit error starts again.
+  ["POST", /^\/api\/providers\/([\w.-]+)\/resume$/, ({ params }) => (Budget.resume(params[0]), { ok: true })],
   ["POST", /^\/api\/teams\/([\w]+)\/(pause|resume)$/, ({ params }) => Loop.setTeamEnabled(params[0], params[1] === "resume")],
   ["DELETE", /^\/api\/teams\/([\w]+)$/, ({ params }) => Loop.deleteTeam(params[0])],
   ["DELETE", /^\/api\/projects\/([\w]+)$/, ({ params }) => Loop.deleteProject(params[0])],

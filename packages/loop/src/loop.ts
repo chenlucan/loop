@@ -4,6 +4,8 @@ import path from "node:path"
 import { Store, type Agent, type Item, type ItemStatus } from "./store.ts"
 import { Roles } from "./roles.ts"
 import { Runner, running } from "./runner.ts"
+import { Scheduler } from "./scheduler.ts"
+import { Budget } from "./budget.ts"
 
 // Operations shared by the CLI and the HTTP API. Input arrives already parsed; this layer fills defaults and checks.
 export const Loop = {
@@ -22,6 +24,7 @@ export const Loop = {
       github: "",
       pullRequests: false,
       mergePolicy: "person",
+      quietRuns: true,
       description: input.description?.trim() ?? "",
       repo,
       baseBranch: isGit ? input.baseBranch || git(repo, "rev-parse", "--abbrev-ref", "HEAD") : "",
@@ -32,7 +35,7 @@ export const Loop = {
   },
 
   // The name and repository stay as created: worktrees, branches and output folders are named after them.
-  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string; pullRequests?: boolean; mergePolicy?: "person" | "agents" }) {
+  updateProject(id: string, patch: { description?: string; contextFiles?: string[]; baseBranch?: string; defaultModel?: string; pullRequests?: boolean; mergePolicy?: "person" | "agents"; quietRuns?: boolean }) {
     const project = Store.project(id)
     if (!project) throw new Error("Not found")
     if (patch.pullRequests && !project.github) throw new Error("Pull requests need the project's tickets to be GitHub issues first")
@@ -106,6 +109,7 @@ export const Loop = {
     input: {
       name: string
       mission?: string
+      budget?: number
       members?: (Partial<Omit<Agent, "id" | "projectId" | "createdAt" | "teamId">> & { role: string; count?: number })[]
       items?: (string | { title: string; detail?: string })[]
     },
@@ -119,20 +123,24 @@ export const Loop = {
     // The empty default team a new project starts with makes way for the first real one.
     const teams = Store.teams(project.id)
     const placeholder = teams.length === 1 && teams[0].name === "core" && !Store.agents(project.id).length && !Store.items(project.id).some((i) => i.teamId === teams[0].id) ? teams[0] : undefined
-    const team = Store.createTeam({ projectId: project.id, name, mission: input.mission?.trim() ?? "" })
+    const team = Store.createTeam({ projectId: project.id, name, mission: input.mission?.trim() ?? "", budget: budgetOk(input.budget ?? 0) })
     if (placeholder) Store.deleteTeam(placeholder.id)
     const agents = (input.members ?? []).flatMap((member) => Loop.addAgents(project.id, { ...member, teamId: team.id }))
     const items = Loop.addItems(project.id, { teamId: team.id, items: input.items ?? [] })
     return { team, agents, items }
   },
 
-  updateTeam(id: string, patch: { name?: string; mission?: string }) {
+  updateTeam(id: string, patch: { name?: string; mission?: string; budget?: number }) {
     const team = Store.team(id)
     if (!team) throw new Error("Not found")
     const name = patch.name?.trim()
     if (name !== undefined && !teamNameOk(name)) throw new Error("Team name needs 1 to 60 characters, without line breaks")
     if (name && Store.teams(team.projectId).some((t) => t.id !== id && t.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a team ${name}`)
-    return Store.updateTeam(id, { ...(name ? { name } : {}), ...(patch.mission !== undefined ? { mission: patch.mission.trim() } : {}) })
+    return Store.updateTeam(id, {
+      ...(name ? { name } : {}),
+      ...(patch.mission !== undefined ? { mission: patch.mission.trim() } : {}),
+      ...(patch.budget !== undefined ? { budget: budgetOk(patch.budget) } : {}),
+    })
   },
 
   // Pauses or resumes every agent in a team.
@@ -215,6 +223,9 @@ export const Loop = {
     const failed = last.filter((r) => r.status === "failed" && r.startedAt > now - day).length
     const runningNow = agents.filter((a) => running.has(a.id)).length
     const paused = agents.filter((a) => !a.enabled).length
+    const team = Store.team(teamId)
+    const spentToday = Budget.spentToday(teamId)
+    const outOfBudget = !!team && team.budget > 0 && spentToday >= team.budget
     const ticketIds = new Set(tickets.map((i) => i.id))
     const events = Store.itemEvents(projectId, 200).filter((e) => ticketIds.has(e.itemId))
     const names = new Map(Store.agents(projectId).map((a) => [a.id, a.name]))
@@ -223,6 +234,7 @@ export const Loop = {
     const open = count("todo") + count("doing") + count("review")
     const health =
       !agents.length || paused === agents.length ? "paused"
+      : outOfBudget ? "out of budget"
       : count("blocked") || failed ? "blocked"
       : open && moved < now - day ? "attention"
       : runningNow || count("doing") || count("review") ? "working"
@@ -235,6 +247,10 @@ export const Loop = {
       running: runningNow,
       paused,
       failed,
+      budget: team?.budget ?? 0,
+      spentToday,
+      // Agents the scheduler is holding back now: budget, a paused provider, or nothing to do.
+      quiet: agents.filter((a) => Scheduler.held(a.id)?.kind === "quiet").length,
       tickets: { todo: count("todo"), doing: count("doing"), review: count("review"), blocked: count("blocked"), done: count("done") },
       doneThisWeek: tickets.filter((i) => i.finishedAt && i.finishedAt > now - 7 * day).length,
       blockedOn: tickets.filter((i) => i.status === "blocked").map((i) => ({ title: i.title, why: i.result })).slice(0, 3),
@@ -354,6 +370,7 @@ export const Loop = {
       opencodeAgent: Runner.opencodeAgent(agent) ?? null,
       workingOn: last ? Runner.workingOn(last.reply) : "",
       running: running.has(agent.id),
+      held: Scheduler.held(agent.id) ?? null,
       lastRun: last,
       nextRunAt: due ? (last ? last.startedAt + agent.intervalMinutes * 60_000 : Date.now()) : null,
     }
@@ -426,4 +443,10 @@ function git(repo: string, ...args: string[]) {
 // Team names are only shown and turned into GitHub labels (`team:<slug>`), so any short single line will do.
 function teamNameOk(name: string) {
   return name.trim().length > 0 && name.length <= 60 && !/[\u0000-\u001f]/.test(name)
+}
+
+// A daily team budget in dollars: 0 for none, otherwise a positive amount, rounded to cents.
+function budgetOk(value: number) {
+  if (!Number.isFinite(value) || value < 0) throw new Error("Budget is a number of dollars a day, or 0 for no limit")
+  return Math.round(value * 100) / 100
 }

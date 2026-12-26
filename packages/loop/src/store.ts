@@ -19,6 +19,8 @@ export type Project = {
   pullRequests: boolean
   // Who merges approved pull requests: a person (Loop never merges), or Loop once a reviewer approved and CI passed.
   mergePolicy: "person" | "agents"
+  // Scheduled runs are skipped when the agent has nothing waiting and nothing changed since its last good run.
+  quietRuns: boolean
   repo: string
   baseBranch: string
   contextFiles: string[]
@@ -57,7 +59,8 @@ export type Agent = {
 }
 
 // A group of agents in a project, launched, paused and measured together. A project has at least one.
-export type Team = { id: string; projectId: string; name: string; mission: string; createdAt: number }
+// `budget`: what the team may spend a day, in dollars, before its agents stop starting; 0 means no limit.
+export type Team = { id: string; projectId: string; name: string; mission: string; budget: number; createdAt: number }
 
 // review: its pull request is open, waiting for review and merge.
 export type ItemStatus = "todo" | "doing" | "review" | "blocked" | "done"
@@ -106,6 +109,8 @@ export type Run = {
   error: string
   // What Loop did around the run, such as a pre-run sync; not an error.
   notes: string
+  // What the project looked like when the run started (Budget.mark), to tell whether anything changed since.
+  mark: string
 }
 
 const db = new DatabaseSync(path.join(home, "loop.db"))
@@ -175,6 +180,9 @@ if (!columns("item").includes("reviewed_head")) db.exec("ALTER TABLE item ADD CO
 if (!columns("item").includes("pr")) db.exec("ALTER TABLE item ADD COLUMN pr INTEGER NOT NULL DEFAULT 0")
 if (!columns("item").includes("pr_url")) db.exec("ALTER TABLE item ADD COLUMN pr_url TEXT NOT NULL DEFAULT ''")
 if (!columns("agent").includes("item_mode")) db.exec("ALTER TABLE agent ADD COLUMN item_mode TEXT NOT NULL DEFAULT ''")
+if (!columns("project").includes("quiet_runs")) db.exec("ALTER TABLE project ADD COLUMN quiet_runs INTEGER NOT NULL DEFAULT 1")
+if (!columns("team").includes("budget")) db.exec("ALTER TABLE team ADD COLUMN budget REAL NOT NULL DEFAULT 0")
+if (!columns("run").includes("mark")) db.exec("ALTER TABLE run ADD COLUMN mark TEXT NOT NULL DEFAULT ''")
 
 type Row = Record<string, unknown>
 
@@ -185,6 +193,7 @@ const toProject = (r: Row): Project => ({
   github: String(r.github ?? ""),
   pullRequests: r.pull_requests === 1,
   mergePolicy: r.merge_policy === "agents" ? "agents" : "person",
+  quietRuns: r.quiet_runs !== 0,
   repo: String(r.repo),
   baseBranch: String(r.base_branch),
   contextFiles: JSON.parse(String(r.context_files)),
@@ -215,7 +224,7 @@ const toAgent = (r: Row): Agent => ({
   createdAt: Number(r.created_at),
 })
 
-const toTeam = (r: Row): Team => ({ id: String(r.id), projectId: String(r.project_id), name: String(r.name), mission: String(r.mission), createdAt: Number(r.created_at) })
+const toTeam = (r: Row): Team => ({ id: String(r.id), projectId: String(r.project_id), name: String(r.name), mission: String(r.mission), budget: Number(r.budget ?? 0), createdAt: Number(r.created_at) })
 
 export const statuses: ItemStatus[] = ["todo", "doing", "review", "blocked", "done"]
 const toItem = (r: Row): Item => ({
@@ -253,6 +262,7 @@ const toRun = (r: Row): Run => ({
   reply: String(r.reply),
   error: String(r.error),
   notes: String(r.notes ?? ""),
+  mark: String(r.mark ?? ""),
 })
 
 // Short, readable ids; agent ids also become OpenCode session ids (`ses_loop_<id>`).
@@ -320,6 +330,10 @@ export const Store = {
 
   releaseClaims: (agentId: string) => db.prepare("DELETE FROM claim WHERE agent_id = ?").run(agentId),
 
+  // Settings whose key starts with `prefix`, with non-empty values.
+  settings: (prefix: string) =>
+    db.prepare("SELECT key, value FROM setting WHERE key LIKE ? AND value != ''").all(`${prefix}%`).map((r) => ({ key: String(r.key), value: String(r.value) })),
+
   setting: (key: string) => {
     const row = db.prepare("SELECT value FROM setting WHERE key = ?").get(key)
     return row ? String(row.value) : undefined
@@ -351,7 +365,7 @@ export const Store = {
       project.defaultModel,
       project.createdAt,
     )
-    Store.createTeam({ projectId: project.id, name: "core", mission: "" })
+    Store.createTeam({ projectId: project.id, name: "core", mission: "", budget: 0 })
     return project
   },
 
@@ -360,13 +374,14 @@ export const Store = {
     if (!current) return undefined
     const next = { ...current, ...patch }
     db.prepare(
-      "UPDATE project SET name = ?, description = ?, github = ?, pull_requests = ?, merge_policy = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
+      "UPDATE project SET name = ?, description = ?, github = ?, pull_requests = ?, merge_policy = ?, quiet_runs = ?, repo = ?, base_branch = ?, context_files = ?, roles_dir = ?, default_model = ? WHERE id = ?",
     ).run(
       next.name,
       next.description,
       next.github,
       next.pullRequests ? 1 : 0,
       next.mergePolicy,
+      next.quietRuns ? 1 : 0,
       next.repo,
       next.baseBranch,
       JSON.stringify(next.contextFiles),
@@ -460,16 +475,30 @@ export const Store = {
 
   runningCount: () => Number(db.prepare("SELECT count(*) AS n FROM run WHERE status = 'running'").get()?.n ?? 0),
 
-  startRun: (agentId: string, model: string) => {
+  startRun: (agentId: string, model: string, mark = "") => {
     const run = { id: newId(), agentId, model, startedAt: Date.now() }
-    db.prepare("INSERT INTO run (id, agent_id, status, model, started_at) VALUES (?, ?, 'running', ?, ?)").run(
+    db.prepare("INSERT INTO run (id, agent_id, status, model, started_at, mark) VALUES (?, ?, 'running', ?, ?, ?)").run(
       run.id,
       agentId,
       model,
       run.startedAt,
+      mark,
     )
     return run
   },
+
+  lastDoneRun: (agentId: string) => {
+    const row = db.prepare("SELECT * FROM run WHERE agent_id = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1").get(agentId)
+    return row ? toRun(row) : undefined
+  },
+
+  // What a team's agents spent since `since` (ms), finished runs only: a run's cost is known when it ends.
+  teamSpend: (teamId: string, since: number) =>
+    Number(db.prepare("SELECT coalesce(sum(run.cost), 0) AS c FROM run JOIN agent ON agent.id = run.agent_id WHERE agent.team_id = ? AND run.started_at >= ?").get(teamId, since)?.c ?? 0),
+
+  // When anyone but this agent last changed a ticket of the project, for Budget.mark.
+  lastTicketChange: (projectId: string, agentId: string) =>
+    Number(db.prepare("SELECT coalesce(max(at), 0) AS t FROM item_event WHERE project_id = ? AND agent_id != ?").get(projectId, agentId)?.t ?? 0),
 
   finishRun: (id: string, result: Pick<Run, "status" | "cost" | "tokensIn" | "tokensOut" | "reply" | "error" | "notes">) =>
     db
@@ -496,15 +525,15 @@ export const Store = {
 
   createTeam: (input: Omit<Team, "id" | "createdAt">) => {
     const team = { ...input, id: newId(), createdAt: Date.now() }
-    db.prepare("INSERT INTO team (id, project_id, name, mission, created_at) VALUES (?, ?, ?, ?, ?)").run(team.id, team.projectId, team.name, team.mission, team.createdAt)
+    db.prepare("INSERT INTO team (id, project_id, name, mission, budget, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(team.id, team.projectId, team.name, team.mission, team.budget, team.createdAt)
     return team
   },
 
-  updateTeam: (id: string, patch: Partial<Pick<Team, "name" | "mission">>) => {
+  updateTeam: (id: string, patch: Partial<Pick<Team, "name" | "mission" | "budget">>) => {
     const current = Store.team(id)
     if (!current) return undefined
     const next = { ...current, ...patch }
-    db.prepare("UPDATE team SET name = ?, mission = ? WHERE id = ?").run(next.name, next.mission, id)
+    db.prepare("UPDATE team SET name = ?, mission = ?, budget = ? WHERE id = ?").run(next.name, next.mission, next.budget, id)
     return next
   },
 
@@ -570,14 +599,22 @@ export const Store = {
   // The item an agent works on this run: the one it already has in progress, else the first open item for its
   // team (or for any team), which becomes its. Synchronous, so two agents starting together get different items.
   takeItem: (agent: Agent) => {
+    const next = Store.ticketFor(agent)
+    if (!next || next.agentId === agent.id) return next
+    return Store.updateItem(next.id, { status: "doing", agentId: agent.id }, agent.id)
+  },
+
+  // The ticket takeItem would give the agent, without taking it; `skip` leaves out tickets already promised to
+  // agents starting in the same scheduler tick.
+  ticketFor: (agent: Agent, skip: Set<string> = new Set()) => {
     const mine = db.prepare("SELECT * FROM item WHERE agent_id = ? AND status = 'doing' ORDER BY updated_at LIMIT 1").get(agent.id)
     if (mine) return toItem(mine)
     // An in-progress ticket nobody holds (imported from GitHub with loop:doing) can be taken like a to-do.
     const next = db
-      .prepare("SELECT * FROM item WHERE project_id = ? AND (status = 'todo' OR (status = 'doing' AND agent_id = '')) AND (team_id = '' OR team_id = ?) ORDER BY team_id = '' , priority, created_at LIMIT 1")
-      .get(agent.projectId, agent.teamId)
-    if (!next) return undefined
-    return Store.updateItem(String(next.id), { status: "doing", agentId: agent.id }, agent.id)
+      .prepare("SELECT * FROM item WHERE project_id = ? AND (status = 'todo' OR (status = 'doing' AND agent_id = '')) AND (team_id = '' OR team_id = ?) ORDER BY team_id = '' , priority, created_at LIMIT ?")
+      .all(agent.projectId, agent.teamId, skip.size + 1)
+      .find((row) => !skip.has(String(row.id)))
+    return next ? toItem(next) : undefined
   },
 
   itemEvents: (projectId: string, limit = 50) =>
@@ -608,6 +645,6 @@ export const Store = {
 // Every project has at least one team, and every agent is in one: projects and agents from before teams
 // existed join a team named "core".
 for (const project of Store.projects()) {
-  const team = Store.teams(project.id)[0] ?? Store.createTeam({ projectId: project.id, name: "core", mission: "" })
+  const team = Store.teams(project.id)[0] ?? Store.createTeam({ projectId: project.id, name: "core", mission: "", budget: 0 })
   db.prepare("UPDATE agent SET team_id = ? WHERE project_id = ? AND team_id NOT IN (SELECT id FROM team WHERE project_id = ?)").run(team.id, project.id, project.id)
 }
